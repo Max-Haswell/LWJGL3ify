@@ -25,20 +25,60 @@ import me.eigenraven.lwjgl3ify.core.Lwjgl3ifyCoremod;
 
 public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
 
-    private final static Set<String> OBJECT_HOLDERS = Set.of(
+    private static final String[] OBJECT_HOLDER_DESCS = new String[] {
         "Lcpw/mods/fml/common/registry/GameRegistry$ObjectHolder;",
         "Lcpw/mods/fml/common/registry/GameRegistry$ItemStackHolder;",
         "Lcpw/mods/fml/common/registry/GameRegistry/ObjectHolder;",
-        "Lcpw/mods/fml/common/registry/GameRegistry/ItemStackHolder;");
+        "Lcpw/mods/fml/common/registry/GameRegistry/ItemStackHolder;",
+    };
 
-    private final static BytePatternMatcher holderMatcher = new BytePatternMatcher(
-        OBJECT_HOLDERS.toArray(new String[0]),
+    private static final Set<String> OBJECT_HOLDERS = Set.of(OBJECT_HOLDER_DESCS);
+
+    private static final BytePatternMatcher holderMatcher = new BytePatternMatcher(
+        OBJECT_HOLDER_DESCS,
         BytePatternMatcher.Mode.Equals);
+
+    private static final int MIN_HOLDER_DESC_LEN;
+    private static final int MAX_HOLDER_DESC_LEN;
+    private static final String WAS_FINAL_DESC = Type.getDescriptor(WasFinalObjectHolder.class);
+
+    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.", "org.objectweb.asm.",
+        "org.apache.logging.log4j.", "com.google.gson.", "com.google.common.", "org.spongepowered.asm.",
+        "it.unimi.dsi.fastutil.", "gnu.trove.", "org.joml.", "org.yaml.snakeyaml.", "org.checkerframework.",
+        "org.slf4j." };
+
+    static {
+        int minLen = Integer.MAX_VALUE;
+        int maxLen = 0;
+        for (String desc : OBJECT_HOLDER_DESCS) {
+            final int len = desc.length();
+            if (len < minLen) minLen = len;
+            if (len > maxLen) maxLen = len;
+        }
+        MIN_HOLDER_DESC_LEN = minLen;
+        MAX_HOLDER_DESC_LEN = maxLen;
+    }
 
     @Pattern("[a-z0-9-]+")
     @Override
     public @NotNull String id() {
         return "unfinalize-object-holders";
+    }
+
+    private static boolean isFastSkippedClass(String className) {
+        if (className == null || className.isEmpty()) {
+            return true;
+        }
+        final char first = className.charAt(0);
+        if (first != 'j' && first != 's' && first != 'o' && first != 'c' && first != 'i' && first != 'g') {
+            return false;
+        }
+        for (int i = 0; i < FAST_SKIP_PREFIXES.length; i++) {
+            if (className.startsWith(FAST_SKIP_PREFIXES[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -52,16 +92,35 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
             && ("net.minecraft.init.Blocks".equals(className) || "net.minecraft.init.Items".equals(className))) {
             return true;
         }
+        if (isFastSkippedClass(className)) {
+            return false;
+        }
 
         final ClassHeaderMetadata metadata = classNode.getOriginalMetadata();
         if (metadata == null) {
             return false;
         }
         final int[] utf8Offsets = metadata.constantPoolUtf8EntryOffsets;
-        if (utf8Offsets == null || utf8Offsets.length == 0) {
+        final byte[] classBytes = classNode.getOriginalBytes();
+        if (utf8Offsets == null || utf8Offsets.length == 0 || classBytes == null) {
             return false;
         }
-        return metadata.matchesBytes(classNode.getOriginalBytes(), holderMatcher);
+        for (int i = 0; i < utf8Offsets.length; i++) {
+            final int offset = utf8Offsets[i];
+            final int b1 = classBytes[offset + 1] & 0xFF;
+            final int b2 = classBytes[offset + 2] & 0xFF;
+            final int length = (b1 << 8) | b2;
+            if (length < MIN_HOLDER_DESC_LEN || length > MAX_HOLDER_DESC_LEN) {
+                continue;
+            }
+            final int start = offset + 3;
+            if (classBytes[start] == 'L' && classBytes[start + 1] == 'c'
+                && classBytes[start + 2] == 'p'
+                && holderMatcher.matches(classBytes, start, length)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -78,24 +137,26 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
             || isObjectHolder(node.visibleAnnotations);
         int fieldsModified = 0;
 
-        final String wasFinalDesc = Type.getDescriptor(WasFinalObjectHolder.class);
         for (int i = 0; i < node.fields.size(); i++) {
             final FieldNode field = node.fields.get(i);
-            final boolean isObjectHolder = isClassObjectHolder || isObjectHolder(field.visibleAnnotations);
             final boolean isFinal = (field.access & Opcodes.ACC_FINAL) != 0;
-            if (isObjectHolder && isFinal) {
+            if (!isFinal) {
+                continue;
+            }
+            final boolean isObjectHolder = isClassObjectHolder || isObjectHolder(field.visibleAnnotations);
+            if (isObjectHolder) {
                 if (field.visibleAnnotations == null) {
                     field.visibleAnnotations = new ArrayList<>(1);
                 }
                 boolean alreadyAnnotated = false;
                 for (int a = 0; a < field.visibleAnnotations.size(); a++) {
-                    if (wasFinalDesc.equals(field.visibleAnnotations.get(a).desc)) {
+                    if (WAS_FINAL_DESC.equals(field.visibleAnnotations.get(a).desc)) {
                         alreadyAnnotated = true;
                         break;
                     }
                 }
                 if (!alreadyAnnotated) {
-                    field.visibleAnnotations.add(new AnnotationNode(wasFinalDesc));
+                    field.visibleAnnotations.add(new AnnotationNode(WAS_FINAL_DESC));
                 }
                 field.access = field.access & (~Opcodes.ACC_FINAL);
                 fieldsModified++;

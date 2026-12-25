@@ -50,7 +50,8 @@ public class ForgePatchTransformer implements RfbClassTransformer {
     public boolean shouldTransformClass(@NotNull ExtensibleClassLoader classLoader,
         @NotNull RfbClassTransformer.Context context, @Nullable Manifest manifest, @NotNull String className,
         @NotNull ClassNodeHandle classNode) {
-        return className.length() >= 25 && PATCHED_CLASS_SET.contains(className);
+        return className.length() >= 25 && className.charAt(0) == 'c' && className.startsWith("cpw.mods.fml.")
+            && PATCHED_CLASS_SET.contains(className);
     }
 
     @Override

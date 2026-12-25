@@ -1,5 +1,6 @@
 package me.eigenraven.lwjgl3ify.rfb.transformers;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.jar.Manifest;
@@ -18,7 +19,6 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
-import com.gtnewhorizons.retrofuturabootstrap.api.BytePatternMatcher;
 import com.gtnewhorizons.retrofuturabootstrap.api.ClassHeaderMetadata;
 import com.gtnewhorizons.retrofuturabootstrap.api.ClassNodeHandle;
 import com.gtnewhorizons.retrofuturabootstrap.api.ExtensibleClassLoader;
@@ -32,32 +32,71 @@ import me.eigenraven.lwjgl3ify.rfb.EarlyConfig;
 public class ExtensibleEnumTransformer implements RfbClassTransformer {
 
     private final Logger LOGGER = LogManager.getLogger("lwjgl3ify");
-    private final Type STRING = Type.getType(String.class);
-    private final Type ENUM = Type.getType(Enum.class);
-    public final Type MARKER_IFACE = Type.getType(IExtensibleEnum.class);
-    public final Type MARKER_ANNOTATION = Type.getType(MakeEnumExtensible.class);
-    private final Type ARRAY_UTILS = Type.getType("Lorg/apache/commons/lang3/ArrayUtils;"); // Don't directly reference
-    // this to prevent class
-    // loading.
-    private final String ADD_DESC = Type
+    private static final Type STRING = Type.getType(String.class);
+    private static final Type ENUM = Type.getType(Enum.class);
+    public static final Type MARKER_IFACE = Type.getType(IExtensibleEnum.class);
+    public static final Type MARKER_ANNOTATION = Type.getType(MakeEnumExtensible.class);
+    private static final Type ARRAY_UTILS = Type.getType("Lorg/apache/commons/lang3/ArrayUtils;"); // Don't directly
+                                                                                                      // reference this to
+                                                                                                      // prevent class loading.
+    private static final String ADD_DESC = Type
         .getMethodDescriptor(Type.getType(Object[].class), Type.getType(Object[].class), Type.getType(Object.class));
-    private final Type UNSAFE_HACKS = Type.getType("Lme/eigenraven/lwjgl3ify/UnsafeHacks;"); // Again, not direct
-    // reference to prevent
-    // class loading.
-    private final String CLEAN_DESC = Type.getMethodDescriptor(Type.VOID_TYPE, Type.getType(Class.class));
-    private final String NAME_DESC = Type.getMethodDescriptor(STRING);
-    private final String EQUALS_DESC = Type.getMethodDescriptor(Type.BOOLEAN_TYPE, STRING);
+    private static final Type UNSAFE_HACKS = Type.getType("Lme/eigenraven/lwjgl3ify/UnsafeHacks;"); // Again, not direct
+                                                                                                     // reference to prevent
+                                                                                                     // class loading.
+    private static final String CLEAN_DESC = Type.getMethodDescriptor(Type.VOID_TYPE, Type.getType(Class.class));
+    private static final String NAME_DESC = Type.getMethodDescriptor(STRING);
+    private static final String EQUALS_DESC = Type.getMethodDescriptor(Type.BOOLEAN_TYPE, STRING);
     public static final String CREATE_METHOD_NAME = "dynamicCreate";
 
-    private static final String MARKER_IFACE_INTERNAL = "me/eigenraven/lwjgl3ify/IExtensibleEnum";
-    private static final BytePatternMatcher MARKER_ANNOTATION_MATCHER = new BytePatternMatcher(
-        Type.getDescriptor(MakeEnumExtensible.class),
-        BytePatternMatcher.Mode.Equals);
+    private static final String MARKER_IFACE_INTERNAL = MARKER_IFACE.getInternalName();
+    private static final byte[] MARKER_IFACE_ASCII = MARKER_IFACE_INTERNAL.getBytes(StandardCharsets.US_ASCII);
+    private static final int MARKER_IFACE_LEN = MARKER_IFACE_ASCII.length;
+    private static final String MARKER_ANNOTATION_DESC = MARKER_ANNOTATION.getDescriptor();
+    private static final int MARKER_ANN_DESC_LEN = MARKER_ANNOTATION_DESC.length();
 
     @Pattern("[a-z0-9-]+")
     @Override
     public @NotNull String id() {
         return "extensible-enum";
+    }
+
+    private static boolean matchesExactAscii(byte[] bytes, int start, byte[] target) {
+        if (bytes[start] != target[0]) {
+            return false;
+        }
+        for (int i = 1; i < target.length; i++) {
+            if (bytes[start + i] != target[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matchesExtensibleEnumMarker(byte[] classBytes, ClassHeaderMetadata metadata) {
+        final int[] utf8Offsets = metadata.constantPoolUtf8EntryOffsets;
+        if (utf8Offsets == null || utf8Offsets.length == 0 || classBytes == null) {
+            return false;
+        }
+        for (int i = 0; i < utf8Offsets.length; i++) {
+            final int offset = utf8Offsets[i];
+            final int b1 = classBytes[offset + 1] & 0xFF;
+            final int b2 = classBytes[offset + 2] & 0xFF;
+            final int length = (b1 << 8) | b2;
+            if (length == MARKER_IFACE_LEN) {
+                final int start = offset + 3;
+                if (matchesExactAscii(classBytes, start, MARKER_IFACE_ASCII)) {
+                    return true;
+                }
+            } else if (length == MARKER_ANN_DESC_LEN) {
+                final int start = offset + 3;
+                if (classBytes[start] == 'L' && classBytes[start + MARKER_ANN_DESC_LEN - 1] == ';'
+                    && matchesExactAscii(classBytes, start + 1, MARKER_IFACE_ASCII)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override
@@ -67,23 +106,22 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
         if (context == RfbClassTransformer.Context.LCL_NO_TRANSFORMS) {
             return false;
         }
+        if (EarlyConfig.EXTENSIBLE_ENUMS.contains(className)) {
+            return true;
+        }
         final FastClassAccessor accessor = classNodeHandle.getFastAccessor();
         if (accessor == null || !accessor.isEnum()) {
             return false;
         }
-        // Only trigger ASM parsing when this enum actually needs extensible-enum transformation
-        if (EarlyConfig.EXTENSIBLE_ENUMS.contains(className)) {
-            return true;
+        // Single-pass constant pool scan avoids binaryInterfaceNames() allocations and a second constant-pool scan
+        if (classNodeHandle.isOriginal()) {
+            final ClassHeaderMetadata metadata = classNodeHandle.getOriginalMetadata();
+            final byte[] originalBytes = classNodeHandle.getOriginalBytes();
+            return metadata != null && originalBytes != null && matchesExtensibleEnumMarker(originalBytes, metadata);
         }
         final List<String> interfaces = accessor.binaryInterfaceNames();
         if (interfaces != null && !interfaces.isEmpty() && interfaces.contains(MARKER_IFACE_INTERNAL)) {
             return true;
-        }
-        if (classNodeHandle.isOriginal()) {
-            final ClassHeaderMetadata metadata = classNodeHandle.getOriginalMetadata();
-            final byte[] originalBytes = classNodeHandle.getOriginalBytes();
-            return metadata != null && originalBytes != null
-                && metadata.matchesBytes(originalBytes, MARKER_ANNOTATION_MATCHER);
         }
         return true;
     }

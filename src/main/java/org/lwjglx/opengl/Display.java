@@ -5,8 +5,10 @@ import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_QUIT;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_CLOSE_REQUESTED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_EXPOSED;
+import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_FIRST;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_FOCUS_GAINED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_FOCUS_LOST;
+import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_LAST;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_MINIMIZED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_MOVED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
@@ -27,6 +29,7 @@ import java.nio.IntBuffer;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.lwjgl.PointerBuffer;
@@ -84,9 +87,9 @@ public class Display {
     private static volatile boolean displayCreated = false;
     private static volatile boolean displayFocused = false;
     private static volatile boolean displayVisible = true;
-    private static volatile boolean displayDirty = false;
+    private static final AtomicBoolean displayDirty = new AtomicBoolean(false);
     private static volatile boolean displayResizable = false;
-    private static volatile boolean displayCloseRequested = false;
+    private static final AtomicBoolean displayCloseRequested = new AtomicBoolean(false);
     private static volatile WindowedState displayWindowed = WindowedState.WINDOWED;
 
     private static DisplayMode mode = new DisplayMode(854, 480);
@@ -103,7 +106,7 @@ public class Display {
     private static int windowedY = 0;
     private static boolean windowedMaximized = false;
 
-    private static volatile boolean displayResized = false;
+    private static final AtomicBoolean displayResized = new AtomicBoolean(false);
     private static volatile int displayWidth = 1;
     private static volatile int displayHeight = 1;
     private static volatile int displayFramebufferWidth = 1;
@@ -456,15 +459,15 @@ public class Display {
 
     public static void update(boolean processMessages) {
         swapBuffers();
-        displayDirty = false;
+        displayDirty.set(false);
 
         if (processMessages) processMessages();
 
         if (latestResized) {
             latestResized = false;
-            displayResized = true;
+            displayResized.set(true);
         } else {
-            displayResized = false;
+            displayResized.set(false);
         }
     }
 
@@ -565,9 +568,9 @@ public class Display {
         displayCreated = false;
         displayFocused = false;
         displayVisible = true;
-        displayDirty = false;
-        displayCloseRequested = false;
-        displayResized = false;
+        displayDirty.set(false);
+        displayCloseRequested.set(false);
+        displayResized.set(false);
         latestResized = false;
         displayWindowed = WindowedState.WINDOWED;
     }
@@ -646,26 +649,26 @@ public class Display {
         });
     }
 
-    public static synchronized boolean wasResized() {
-        return displayResized;
+    public static boolean wasResized() {
+        return displayResized.getAndSet(false);
     }
 
-    public static synchronized int getX() {
+    public static int getX() {
         return displayX;
     }
 
-    public static synchronized int getY() {
+    public static int getY() {
         return displayY;
     }
 
     // vanilla and forge both expect these to return the framebuffer width
     // rather than the window width, and they both call glViewport with the
     // result
-    public static synchronized int getWidth() {
+    public static int getWidth() {
         return displayFramebufferWidth;
     }
 
-    public static synchronized int getHeight() {
+    public static int getHeight() {
         return displayFramebufferHeight;
     }
 
@@ -682,14 +685,12 @@ public class Display {
         }
     }
 
-    public static synchronized boolean isCloseRequested() {
-        final boolean saved = displayCloseRequested;
-        displayCloseRequested = false;
-        return saved;
+    public static boolean isCloseRequested() {
+        return displayCloseRequested.getAndSet(false);
     }
 
-    public static synchronized boolean isDirty() {
-        return displayDirty;
+    public static boolean isDirty() {
+        return displayDirty.get();
     }
 
     public static void setInitialBackground(float red, float green, float blue) {
@@ -1047,123 +1048,129 @@ public class Display {
     /**
      * @return true if the event was handled here.
      */
-    public static synchronized boolean lwjgl3ify$handleSdlEvent() {
-        return switch (Lwjgl3ifyEventLoop.event.type()) {
-            case SDL_EVENT_QUIT -> {
-                displayCloseRequested = true;
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-close-request");
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_CLOSE_REQUESTED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+    public static boolean lwjgl3ify$handleSdlEvent() {
+        final int type = Lwjgl3ifyEventLoop.event.type();
+        if (type != SDL_EVENT_QUIT && (type < SDL_EVENT_WINDOW_FIRST || type > SDL_EVENT_WINDOW_LAST)) {
+            return false;
+        }
+        synchronized (Display.class) {
+            return switch (type) {
+                case SDL_EVENT_QUIT -> {
+                    displayCloseRequested.set(true);
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-close-request");
+                    }
                     yield true;
                 }
-                displayCloseRequested = true;
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-close-requested");
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_EXPOSED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    displayCloseRequested.set(true);
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-close-requested");
+                    }
                     yield true;
                 }
-                updateWindowSizeFromSdl(true);
-                displayDirty = true;
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_FOCUS_GAINED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_EXPOSED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    updateWindowSizeFromSdl(true);
+                    displayDirty.set(true);
                     yield true;
                 }
-                displayFocused = true;
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-focus");
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_FOCUS_LOST -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_FOCUS_GAINED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    displayFocused = true;
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-focus");
+                    }
                     yield true;
                 }
-                displayFocused = false;
-                Keyboard.resetModifierState();
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-unfocus");
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_MINIMIZED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_FOCUS_LOST -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    displayFocused = false;
+                    Keyboard.resetModifierState();
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-unfocus");
+                    }
                     yield true;
                 }
-                displayVisible = false;
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-minimize");
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_RESTORED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_MINIMIZED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    displayVisible = false;
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-minimize");
+                    }
                     yield true;
                 }
-                updateWindowSizeFromSdl(true);
-                displayVisible = true;
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-restore");
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_RESIZED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_RESTORED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    updateWindowSizeFromSdl(true);
+                    displayVisible = true;
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-restore");
+                    }
                     yield true;
                 }
-                updateWindowSizeFromSdl(true);
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info(
-                        "[DEBUG-WINDOW] window-resize window:{} w:{} h:{}",
-                        Lwjgl3ifyEventLoop.windowEvent.windowID(),
-                        displayWidth,
-                        displayHeight);
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_RESIZED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    updateWindowSizeFromSdl(true);
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info(
+                            "[DEBUG-WINDOW] window-resize window:{} w:{} h:{}",
+                            Lwjgl3ifyEventLoop.windowEvent.windowID(),
+                            displayWidth,
+                            displayHeight);
+                    }
                     yield true;
                 }
-                updateFramebufferSize(
-                    Lwjgl3ifyEventLoop.windowEvent.data1(),
-                    Lwjgl3ifyEventLoop.windowEvent.data2(),
-                    true);
-                if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
-                    Lwjgl3ify.LOG.info(
-                        "[DEBUG-WINDOW] framebuffer-pixel scale change window:{} w:{} h:{}",
-                        Lwjgl3ifyEventLoop.windowEvent.windowID(),
+                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    updateFramebufferSize(
                         Lwjgl3ifyEventLoop.windowEvent.data1(),
-                        Lwjgl3ifyEventLoop.windowEvent.data2());
-                }
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        Lwjgl3ifyEventLoop.windowEvent.data2(),
+                        true);
+                    if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
+                        Lwjgl3ify.LOG.info(
+                            "[DEBUG-WINDOW] framebuffer-pixel scale change window:{} w:{} h:{}",
+                            Lwjgl3ifyEventLoop.windowEvent.windowID(),
+                            Lwjgl3ifyEventLoop.windowEvent.data1(),
+                            Lwjgl3ifyEventLoop.windowEvent.data2());
+                    }
                     yield true;
                 }
-                refreshPixelScaleFactorOnMainThread();
-                yield true;
-            }
-            case SDL_EVENT_WINDOW_MOVED -> {
-                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    refreshPixelScaleFactorOnMainThread();
                     yield true;
                 }
-                displayX = Lwjgl3ifyEventLoop.windowEvent.data1();
-                displayY = Lwjgl3ifyEventLoop.windowEvent.data2();
-                refreshPixelScaleFactorOnMainThread();
-                yield true;
-            }
-            default -> false;
-        };
+                case SDL_EVENT_WINDOW_MOVED -> {
+                    if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                        yield true;
+                    }
+                    displayX = Lwjgl3ifyEventLoop.windowEvent.data1();
+                    displayY = Lwjgl3ifyEventLoop.windowEvent.data2();
+                    refreshPixelScaleFactorOnMainThread();
+                    yield true;
+                }
+                default -> false;
+            };
+        }
     }
 }

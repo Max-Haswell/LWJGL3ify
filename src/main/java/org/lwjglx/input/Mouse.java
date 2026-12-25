@@ -137,20 +137,21 @@ public class Mouse {
                 }
             }
 
-            lastxEvents[queue.getNextPos()] = lastEventX;
-            lastyEvents[queue.getNextPos()] = lastEventY;
+            final int nextPos = queue.getNextPos();
+            lastxEvents[nextPos] = lastEventX;
+            lastyEvents[nextPos] = lastEventY;
             lastEventX = latestX;
             lastEventY = latestY;
 
-            xEvents[queue.getNextPos()] = latestX;
-            yEvents[queue.getNextPos()] = latestY;
+            xEvents[nextPos] = latestX;
+            yEvents[nextPos] = latestY;
 
-            wheelEvents[queue.getNextPos()] = 0;
+            wheelEvents[nextPos] = 0;
 
-            buttonEvents[queue.getNextPos()] = -1;
-            buttonEventStates[queue.getNextPos()] = false;
+            buttonEvents[nextPos] = -1;
+            buttonEventStates[nextPos] = false;
 
-            nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
+            nanoTimeEvents[nextPos] = Sys.getNanoTime();
 
             queue.add();
         }

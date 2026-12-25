@@ -289,12 +289,15 @@ public class Keyboard {
 
     private static void enqueueEventSafe(KeyEvent event) {
         synchronized (eventQueue) {
-            while (!eventQueue.offer(event)) {
-                if (eventQueue.size() <= 1) {
-                    break;
-                }
+            if (eventQueue.offer(event)) {
+                return;
+            }
+            while (eventQueue.size() > 1) {
                 // Drop oldest queued event so key releases and new input are never lost
                 eventQueue.poll();
+                if (eventQueue.offer(event)) {
+                    return;
+                }
             }
             eventQueue.offer(event);
         }
