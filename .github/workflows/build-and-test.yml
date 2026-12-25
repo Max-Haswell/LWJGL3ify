@@ -70,19 +70,7 @@ jobs:
               tail -n 120 /tmp/build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            python3 - <<'PYEOF'
-import re
-lines = open('/tmp/build.log', errors='replace').read().replace('\r', '').splitlines()
-out = []
-for i, l in enumerate(lines):
-    if re.search(r'error:\s|cannot find symbol|location:|symbol:|What went wrong:|FAILURE:|^> |Execution failed|Compilation failed', l):
-        # Strip ANSI escapes
-        s = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', l).strip()
-        if s:
-            out.append(s[:400])
-for s in out[:50]:
-    print('::error::' + s.replace('%', '%25'))
-PYEOF
+            python3 -c "import re; lines=open('/tmp/build.log',errors='replace').read().replace('\r','').splitlines(); out=[re.sub(r'\x1b\[[0-9;]*[A-Za-z]','',l).strip()[:400] for l in lines if re.search(r'error:|cannot find symbol|location:|symbol:|What went wrong:|FAILURE:|^> |Execution failed|Compilation failed',l) and l.strip()]; [print('::error::'+s.replace('%','%25')) for s in out[:50]]"
             exit 1
           }
 
