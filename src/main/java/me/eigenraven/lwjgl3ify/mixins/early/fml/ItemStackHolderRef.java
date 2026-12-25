@@ -1,6 +1,7 @@
 package me.eigenraven.lwjgl3ify.mixins.early.fml;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 
 import net.minecraft.item.ItemStack;
 
@@ -71,7 +72,11 @@ public class ItemStackHolderRef {
             throw e;
         }
         try {
-            field.set(null, is);
+            if (Modifier.isFinal(field.getModifiers()) && UnsafeHacks.isUnsafeAvailable()) {
+                UnsafeHacks.setField(field, null, is);
+            } else {
+                field.set(null, is);
+            }
         } catch (Throwable e) {
             try {
                 UnsafeHacks.setField(field, null, is);

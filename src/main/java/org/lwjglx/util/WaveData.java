@@ -235,20 +235,27 @@ public class WaveData {
                 byte[] buf = new byte[Math.max(0, available)];
                 int total = 0;
                 int read;
-                while (total < buf.length && (read = ais.read(buf, total, buf.length - total)) != -1) {
+                while ((read = ais.read(buf, total, buf.length - total)) != -1) {
                     if (read > 0) {
                         total += read;
-                    }
-                }
-                while (true) {
-                    int next = ais.read();
-                    if (next == -1) {
-                        break;
+                    } else {
+                        int next = ais.read();
+                        if (next == -1) {
+                            break;
+                        }
+                        if (total == buf.length) {
+                            buf = java.util.Arrays.copyOf(buf, Math.max(1, buf.length * 2));
+                        }
+                        buf[total++] = (byte) next;
                     }
                     if (total == buf.length) {
+                        int peekByte = ais.read();
+                        if (peekByte == -1) {
+                            break;
+                        }
                         buf = java.util.Arrays.copyOf(buf, Math.max(1, buf.length * 2));
+                        buf[total++] = (byte) peekByte;
                     }
-                    buf[total++] = (byte) next;
                 }
                 if (total != buf.length) {
                     buf = java.util.Arrays.copyOf(buf, total);
@@ -271,15 +278,16 @@ public class WaveData {
 
     private static ByteBuffer convertAudioBytes(byte[] audio_bytes, boolean two_bytes_data, ByteOrder order) {
         ByteBuffer dest = ByteBuffer.allocateDirect(audio_bytes.length);
-        dest.order(ByteOrder.nativeOrder());
-        ByteBuffer src = ByteBuffer.wrap(audio_bytes);
-        src.order(order);
-        if (two_bytes_data) {
+        final ByteOrder nativeOrder = ByteOrder.nativeOrder();
+        dest.order(nativeOrder);
+        if (!two_bytes_data || order == nativeOrder) {
+            dest.put(audio_bytes, 0, audio_bytes.length);
+        } else {
+            ByteBuffer src = ByteBuffer.wrap(audio_bytes);
+            src.order(order);
             ShortBuffer dest_short = dest.asShortBuffer();
             ShortBuffer src_short = src.asShortBuffer();
             while (src_short.hasRemaining()) dest_short.put(src_short.get());
-        } else {
-            while (src.hasRemaining()) dest.put(src.get());
         }
         dest.rewind();
         return dest;

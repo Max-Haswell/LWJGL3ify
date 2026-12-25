@@ -47,6 +47,7 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
 
     /** Pure JDK / standard library / framework prefixes that never reference redirected LWJGL2 / JAXB / Nashorn / LiteLoader types. */
     private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.",
+        "javax.swing.", "javax.imageio.", "javax.sound.", "javax.crypto.", "javax.net.", "javax.naming.", "javax.sql.",
         "org.objectweb.asm.", "org.apache.logging.log4j.", "com.google.gson.", "com.google.common.",
         "com.google.errorprone.", "com.google.j2objc.", "com.ibm.icu.", "org.spongepowered.asm.",
         "org.apache.commons.", "it.unimi.dsi.fastutil.", "gnu.trove.", "org.jetbrains.", "org.slf4j.",

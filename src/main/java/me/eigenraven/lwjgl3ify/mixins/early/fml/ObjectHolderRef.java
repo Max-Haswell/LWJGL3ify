@@ -1,6 +1,7 @@
 package me.eigenraven.lwjgl3ify.mixins.early.fml;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 
 import net.minecraft.init.Blocks;
 import net.minecraft.util.RegistryNamespaced;
@@ -71,21 +72,38 @@ public class ObjectHolderRef {
         }
 
         if (thing == null) {
-            FMLLog.getLogger()
-                .log(
-                    Level.DEBUG,
-                    "Unable to lookup {} for {}. This means the object wasn't registered. It's likely just mod options.",
-                    injectedObject,
-                    field);
+            if (FMLLog.getLogger()
+                .isEnabled(Level.DEBUG)) {
+                FMLLog.getLogger()
+                    .log(
+                        Level.DEBUG,
+                        "Unable to lookup {} for {}. This means the object wasn't registered. It's likely just mod options.",
+                        injectedObject,
+                        field);
+            }
             return;
         }
         try {
-            field.set(null, thing);
-            FMLLog.finer("Set field " + field.toString() + " to " + thing);
+            if (Modifier.isFinal(field.getModifiers()) && UnsafeHacks.isUnsafeAvailable()) {
+                UnsafeHacks.setField(field, null, thing);
+                if (FMLLog.getLogger()
+                    .isEnabled(Level.TRACE)) {
+                    FMLLog.finer("Set final field " + field.toString() + " to " + thing);
+                }
+            } else {
+                field.set(null, thing);
+                if (FMLLog.getLogger()
+                    .isEnabled(Level.TRACE)) {
+                    FMLLog.finer("Set field " + field.toString() + " to " + thing);
+                }
+            }
         } catch (Throwable e) {
             try {
                 UnsafeHacks.setField(field, null, thing);
-                FMLLog.finer("Set final field " + field.toString() + " to " + thing);
+                if (FMLLog.getLogger()
+                    .isEnabled(Level.TRACE)) {
+                    FMLLog.finer("Set final field " + field.toString() + " to " + thing);
+                }
             } catch (Throwable fallbackError) {
                 FMLLog.log(
                     Level.WARN,

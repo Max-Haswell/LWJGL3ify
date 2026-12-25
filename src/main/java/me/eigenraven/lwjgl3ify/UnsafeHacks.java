@@ -16,6 +16,9 @@ import java.util.Optional;
 public class UnsafeHacks {
 
     private static final sun.misc.Unsafe UNSAFE;
+    private static final Field ENUM_CONSTANT_DIRECTORY_FIELD;
+    private static final Field ENUM_CONSTANTS_FIELD;
+    private static final Field ENUM_VARS_FIELD;
 
     static {
         sun.misc.Unsafe found = null;
@@ -29,6 +32,9 @@ public class UnsafeHacks {
                     + e);
         }
         UNSAFE = found;
+        ENUM_CONSTANT_DIRECTORY_FIELD = findField(Class.class, "enumConstantDirectory").orElse(null);
+        ENUM_CONSTANTS_FIELD = findField(Class.class, "enumConstants").orElse(null);
+        ENUM_VARS_FIELD = findField(Class.class, "enumVars").orElse(null);
     }
 
     public static boolean isUnsafeAvailable() {
@@ -113,8 +119,14 @@ public class UnsafeHacks {
     }
 
     public static void cleanEnumCache(Class<? extends Enum<?>> enumClass) throws Exception {
-        findField(Class.class, "enumConstantDirectory").ifPresent(f -> setField(f, enumClass, null));
-        findField(Class.class, "enumConstants").ifPresent(f -> setField(f, enumClass, null));
-        findField(Class.class, "enumVars").ifPresent(f -> setField(f, enumClass, null));
+        if (ENUM_CONSTANT_DIRECTORY_FIELD != null) {
+            setField(ENUM_CONSTANT_DIRECTORY_FIELD, enumClass, null);
+        }
+        if (ENUM_CONSTANTS_FIELD != null) {
+            setField(ENUM_CONSTANTS_FIELD, enumClass, null);
+        }
+        if (ENUM_VARS_FIELD != null) {
+            setField(ENUM_VARS_FIELD, enumClass, null);
+        }
     }
 }

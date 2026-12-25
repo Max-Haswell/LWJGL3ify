@@ -35,6 +35,10 @@ public final class TextFieldHandler {
     private static final int[] lastTextInputArea = new int[5];
     private static boolean textInputAreaSent = false;
     private static boolean textInputAreaSet = false;
+    private static int cachedResWidth = -1;
+    private static int cachedResHeight = -1;
+    private static int cachedResGuiScale = -1;
+    private static int cachedGuiScaleFactor = 1;
 
     private static volatile boolean customTextInputAreaActive = false;
     private static final int[] customTextInputArea = new int[5];
@@ -177,7 +181,17 @@ public final class TextFieldHandler {
         if (mc == null) {
             return;
         }
-        final int scale = new ScaledResolution(mc, mc.displayWidth, mc.displayHeight).getScaleFactor();
+        final int guiScale = mc.gameSettings != null ? mc.gameSettings.guiScale : 0;
+        final int scale;
+        if (mc.displayWidth == cachedResWidth && mc.displayHeight == cachedResHeight && guiScale == cachedResGuiScale) {
+            scale = cachedGuiScaleFactor;
+        } else {
+            scale = new ScaledResolution(mc, mc.displayWidth, mc.displayHeight).getScaleFactor();
+            cachedResWidth = mc.displayWidth;
+            cachedResHeight = mc.displayHeight;
+            cachedResGuiScale = guiScale;
+            cachedGuiScaleFactor = scale;
+        }
         final float pixelScale = Display.getPixelScaleFactor();
         final float windowScale = scale / (pixelScale > 0.0f ? pixelScale : 1.0f);
 

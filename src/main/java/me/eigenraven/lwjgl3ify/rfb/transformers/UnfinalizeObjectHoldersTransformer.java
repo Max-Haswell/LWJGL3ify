@@ -42,7 +42,8 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
     private static final int MAX_HOLDER_DESC_LEN;
     private static final String WAS_FINAL_DESC = Type.getDescriptor(WasFinalObjectHolder.class);
 
-    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.", "org.objectweb.asm.",
+    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.", "javax.swing.", "javax.imageio.",
+        "javax.sound.", "javax.crypto.", "javax.net.", "javax.naming.", "javax.sql.", "org.objectweb.asm.",
         "org.apache.logging.log4j.", "com.google.gson.", "com.google.common.", "org.spongepowered.asm.",
         "it.unimi.dsi.fastutil.", "gnu.trove.", "org.joml.", "org.yaml.snakeyaml.", "org.checkerframework.",
         "org.slf4j." };
