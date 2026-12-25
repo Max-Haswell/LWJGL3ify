@@ -52,6 +52,7 @@ import me.eigenraven.lwjgl3ify.api.DisplayWindowContext;
 import me.eigenraven.lwjgl3ify.api.SwapchainInvalidatingChange;
 import me.eigenraven.lwjgl3ify.client.MainThreadExec;
 import me.eigenraven.lwjgl3ify.core.Config;
+import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 import me.eigenraven.lwjgl3ify.core.Lwjgl3ifyCoremod;
 
 public class Display {
@@ -158,6 +159,7 @@ public class Display {
         if (displayCreated) {
             return;
         }
+        final long createStartNanos = StartupProfiler.now();
         Sys.initialize();
 
         hasGLContext = DisplayEvents.isCreateGLContextEnabled();
@@ -397,6 +399,8 @@ public class Display {
         if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
             Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-created glCtx={}", glCtxEnabled);
         }
+        StartupProfiler.record("Display.create (window + GL)", createStartNanos);
+        StartupProfiler.printTextureSummary();
     }
 
     private static final ByteBuffer HINT_MOUSE_RELATIVE_SYSTEM_SCALE = memASCII(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE);

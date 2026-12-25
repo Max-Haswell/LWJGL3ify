@@ -11,7 +11,6 @@ import net.minecraftforge.common.MinecraftForge;
 
 import org.lwjgl.sdl.SDLVersion;
 import org.lwjgl.sdl.SDLVideo;
-import org.lwjglx.input.Keyboard;
 import org.lwjglx.opengl.Display;
 
 import cpw.mods.fml.client.event.ConfigChangedEvent;
@@ -54,8 +53,7 @@ public class ClientProxy extends CommonProxy {
         if (Config.DEBUG_REGISTER_OPENGL_LOGGER) {
             GLDebugLog.setupDebugMessageCallback();
         }
-        // Populate keyboard-layout-dependent key lookup tables
-        Keyboard.populateKeyLookupTables();
+        // Keyboard SDL key-name lookup tables are populated lazily on first non-LWJGL2 getKeyIndex() call
         registerKeybindHandler();
         FMLCommonHandler.instance()
             .bus()

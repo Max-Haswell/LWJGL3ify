@@ -45,7 +45,7 @@ public abstract class MixinTextureMap {
             // or fails on the host CPU (#268, #390).
             final byte[] data = IOUtils.toByteArray(stream);
             try {
-                return NativeBackedImage.make(new ByteArrayInputStream(data));
+                return NativeBackedImage.make(data);
             } catch (Throwable spngError) {
                 if (!lwjgl3ify$loggedFallback) {
                     lwjgl3ify$loggedFallback = true;

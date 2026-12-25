@@ -203,8 +203,9 @@ public class Keyboard {
 
     public static final int KEYBOARD_SIZE = Short.MAX_VALUE;
     public static Queue<KeyEvent> eventQueue = new ArrayBlockingQueue<>(256);
-    private static final String[] unlocalizedKeyNameMiniLut = new String[Short.MAX_VALUE];
+    private static final String[] unlocalizedKeyNameMiniLut = new String[256];
     private static final KeyEvent EMPTY_KEY_EVENT = new KeyEvent(0, 0, '\0', KeyState.RELEASE, 0L);
+    private static volatile boolean sdlKeyNamesPopulated = false;
 
     static {
         for (int i = 0; i < remappedModifierScancodes.length; i++) {
@@ -249,22 +250,41 @@ public class Keyboard {
             }
         } catch (Exception e) {}
         keyCount = keyCounter;
-        for (int i = 0; i < unlocalizedKeyNameMiniLut.length; i++) {
-            if (unlocalizedKeyNameMiniLut[i] == null) {
-                unlocalizedKeyNameMiniLut[i] = "Key " + i;
-            }
-        }
         eventQueue.add(new KeyEvent(0, 0, '\0', KeyState.RELEASE, Sys.getNanoTime()));
     }
 
     /** Populates the key name->index lookup table with the current keyboard layout based names. */
     public static void populateKeyLookupTables() {
+        // Batch all SDL key-name queries into a single main-thread hop instead of ~500 separate Future roundtrips
+        final String[] resolvedNames = MainThreadExec.runOnMainThread(() -> {
+            final String[] names = new String[256];
+            for (int key = 0; key <= 255; key++) {
+                final int sdlScan = KeyCodes.lwjglToSdlScancode(key);
+                if (sdlScan == -1 || sdlScan == SDLScancode.SDL_SCANCODE_UNKNOWN) {
+                    continue;
+                }
+                final int sdlKey = SDL_GetKeyFromScancode(sdlScan, (short) 0, true);
+                if (sdlKey == SDLKeycode.SDLK_UNKNOWN) {
+                    continue;
+                }
+                final String rawName = SDL_GetKeyName(sdlKey);
+                names[key] = Objects.firstNonNull(rawName, "UNKNOWN").toUpperCase(Locale.ROOT);
+            }
+            return names;
+        });
         synchronized (Keyboard.class) {
             keyToNameSDL.clear();
             nameToKeySDL.clear();
-            for (int key = 0; key <= 255; key++) {
-                getSdlKeyName(key);
+            if (resolvedNames != null) {
+                for (int key = 0; key < resolvedNames.length; key++) {
+                    final String name = resolvedNames[key];
+                    if (name != null) {
+                        keyToNameSDL.put(key, name);
+                        nameToKeySDL.put(name, key);
+                    }
+                }
             }
+            sdlKeyNamesPopulated = true;
         }
     }
 
@@ -520,10 +540,13 @@ public class Keyboard {
 
         int ret = nameToKeyLWJGL2.get(keyName);
         if (ret == -1) {
+            if (!sdlKeyNamesPopulated) {
+                populateKeyLookupTables();
+            }
             ret = nameToKeySDL.get(keyName);
         }
         if (ret == -1) {
-            if (keyName.matches("Key -?[0-9]+")) {
+            if (keyName.startsWith("Key ")) {
                 try {
                     return Integer.parseInt(StringUtils.removeStart(keyName, "Key "));
                 } catch (NumberFormatException e) {

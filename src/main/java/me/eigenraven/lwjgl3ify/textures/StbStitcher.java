@@ -13,6 +13,7 @@ import org.lwjgl.stb.STBRectPack;
 import cpw.mods.fml.common.ProgressManager;
 import me.eigenraven.lwjgl3ify.Lwjgl3ify;
 import me.eigenraven.lwjgl3ify.api.Lwjgl3Aware;
+import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 
 @Lwjgl3Aware
 @SuppressWarnings("deprecation")
@@ -25,6 +26,7 @@ public class StbStitcher {
 
     // Returns size, respecting the stitcher/GPU maximum atlas dimensions
     public static Pair<Integer, Integer> packRects(Stitcher.Holder[] holders, int maxAtlasWidth, int maxAtlasHeight) {
+        final long startNanos = StartupProfiler.isEnabled() ? System.nanoTime() : 0L;
         final int limitW = maxAtlasWidth > 0 ? Math.min(maxAtlasWidth, 65536) : 65536;
         final int limitH = maxAtlasHeight > 0 ? Math.min(maxAtlasHeight, 65536) : 65536;
         if (holders == null || holders.length == 0) {
@@ -109,10 +111,18 @@ public class StbStitcher {
             int atlasWidth = Math.max(maxW, Math.min(Math.max(guessedSqSide, maxW * 2), limitW));
             int atlasHeight = Math.max(maxH, Math.min(Math.max(guessedSqSide, maxH * 2), limitH));
 
-            // Internal node structure needed for STB
+            // Internal node structure needed for STB (reused across atlas growth retries)
             boolean doubleX = true;
-            while (true) {
-                try (STBRPNode.Buffer nodes = STBRPNode.malloc(atlasWidth + 32)) {
+            int nodesCapacity = atlasWidth + 32;
+            STBRPNode.Buffer nodes = STBRPNode.malloc(nodesCapacity);
+            try {
+                while (true) {
+                    final int requiredNodes = atlasWidth + 32;
+                    if (requiredNodes > nodesCapacity) {
+                        nodes.free();
+                        nodes = STBRPNode.malloc(requiredNodes);
+                        nodesCapacity = requiredNodes;
+                    }
                     // Initialize the rect packer
                     STBRectPack.stbrp_init_target(ctx, atlasWidth, atlasHeight, nodes);
 
@@ -138,7 +148,8 @@ public class StbStitcher {
                         break;
                     }
 
-                    for (STBRPRect rect : rectBuf) {
+                    for (int i = 0; i < holderSize; i++) {
+                        final STBRPRect rect = rectBuf.get(i);
                         Stitcher.Holder holder = holders[rect.id()];
 
                         // Ensure that everything is properly packed!
@@ -175,11 +186,18 @@ public class StbStitcher {
                     ProgressManager.pop(bar);
                     popped = true;
 
+                    if (startNanos != 0L) {
+                        StartupProfiler.recordTextureStitch(holderSize, System.nanoTime() - startNanos);
+                    }
+
                     return Pair.of(atlasWidth, atlasHeight);
                 }
+            } finally {
+                nodes.free();
             }
             Stitcher.Holder failedHolder = holders[0];
-            for (STBRPRect rect : rectBuf) {
+            for (int i = 0; i < holderSize; i++) {
+                final STBRPRect rect = rectBuf.get(i);
                 if (!rect.was_packed()) {
                     failedHolder = holders[rect.id()];
                     break;

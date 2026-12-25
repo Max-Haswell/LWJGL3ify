@@ -29,10 +29,12 @@ import org.lwjglx.opengl.Display;
 
 import me.eigenraven.lwjgl3ify.client.MainThreadExec;
 import me.eigenraven.lwjgl3ify.core.Config;
+import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 
 public class Sys {
 
     static private void firstTimeInit() {
+        final long startNanos = StartupProfiler.now();
         Configuration.OPENGL_EXPLICIT_INIT.set(true);
         Configuration.HARFBUZZ_LIBRARY_NAME.set("freetype");
         if (Platform.get() == Platform.MACOSX) {
@@ -42,6 +44,8 @@ public class Sys {
             }
         }
         MainThreadExec.ensureInitialised();
+        final boolean initGamepadSubsystems = Config.INIT_SDL_GAMEPAD_SUBSYSTEMS
+            || Boolean.getBoolean("lwjgl3ify.initGamepadSubsystems");
         MainThreadExec.runOnMainThread(() -> {
             SDL_SetMemoryFunctions(
                 MemoryUtil::nmemAllocChecked,
@@ -62,26 +66,27 @@ public class Sys {
 
             Platform currentPlatform = Platform.get();
 
-            if (currentPlatform == Platform.LINUX && Config.WINDOW_LINUX_DESKTOP_ENTRY) {
-                try {
-                    createLinuxDesktopEntry();
-                } catch (IOException | RuntimeException e) {
-                    System.err.println(
-                        "lwjgl3ify: Warning: Could not follow linuxCreateAppDesktopEntry logic (continuing without .desktop file): "
-                            + e.getMessage());
-                }
-            }
-
             if (currentPlatform == Platform.LINUX) {
                 SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
             }
 
-            if (!SDL_Init(
-                SDL_INIT_VIDEO | SDL_INIT_EVENTS
-                    | SDL_INIT_JOYSTICK
-                    | SDL_INIT_GAMEPAD
-                    | SDL_INIT_HAPTIC
-                    | SDL_INIT_SENSOR)) {
+            // Only initialize VIDEO and EVENTS eagerly; joystick/gamepad/haptic/sensor are optional
+            // and can be requested on demand via SdlInputSubsystems.request() (or Config.INIT_SDL_GAMEPAD_SUBSYSTEMS).
+            final int coreFlags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
+            boolean ok;
+            if (initGamepadSubsystems) {
+                ok = SDL_Init(
+                    coreFlags | SDL_INIT_JOYSTICK
+                        | SDL_INIT_GAMEPAD
+                        | SDL_INIT_HAPTIC
+                        | SDL_INIT_SENSOR);
+                if (!ok) {
+                    ok = SDL_Init(coreFlags);
+                }
+            } else {
+                ok = SDL_Init(coreFlags);
+            }
+            if (!ok) {
                 throw new SDLException("Could not initialize SDL.");
             }
             // Platform-specific tricks
@@ -97,6 +102,18 @@ public class Sys {
             }
             SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         });
+
+        // Perform filesystem I/O for Linux .desktop entry off the SDL main thread
+        if (Platform.get() == Platform.LINUX && Config.WINDOW_LINUX_DESKTOP_ENTRY) {
+            try {
+                createLinuxDesktopEntry();
+            } catch (IOException | RuntimeException e) {
+                System.err.println(
+                    "lwjgl3ify: Warning: Could not follow linuxCreateAppDesktopEntry logic (continuing without .desktop file): "
+                        + e.getMessage());
+            }
+        }
+        StartupProfiler.record("Sys.initialize", startNanos);
     }
 
     private static void createLinuxDesktopEntry() throws IOException {

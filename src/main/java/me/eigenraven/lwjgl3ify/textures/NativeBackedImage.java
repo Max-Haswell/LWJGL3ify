@@ -1,6 +1,7 @@
 package me.eigenraven.lwjgl3ify.textures;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,10 +20,12 @@ import org.lwjgl.util.spng.SPNG;
 import org.lwjgl.util.spng.spng_ihdr;
 
 import me.eigenraven.lwjgl3ify.Lwjgl3ify;
+import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 
 public class NativeBackedImage extends BufferedImage implements AutoCloseable {
 
     private static volatile Boolean spngCpuSupported = null;
+    private static final boolean IS_BIG_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN;
 
     /**
      * Checks whether the host CPU supports the SSE4.2 / AVX / AVX2 instructions required by LWJGL's bundled libspng.
@@ -77,17 +80,13 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
 
     private static int rgbaNativeToArgb(int nativeRgba) {
         // SPNG_FMT_RGBA8 stores bytes [R, G, B, A] sequentially in memory.
-        if (ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN) {
+        if (IS_BIG_ENDIAN) {
             return ((nativeRgba & 0x000000FF) << 24) | ((nativeRgba & 0xFF000000) >>> 8)
                 | ((nativeRgba & 0x00FF0000) >>> 8)
                 | ((nativeRgba & 0x0000FF00) >>> 8);
         }
-        // Little-endian: memGetInt reads [R, G, B, A] as (A << 24) | (B << 16) | (G << 8) | R
-        int a = (nativeRgba >>> 24) & 0xFF;
-        int b = (nativeRgba >>> 16) & 0xFF;
-        int g = (nativeRgba >>> 8) & 0xFF;
-        int r = nativeRgba & 0xFF;
-        return (a << 24) | (r << 16) | (g << 8) | b;
+        // Little-endian: memGetInt reads [R, G, B, A] as 0xAABBGGRR -> return 0xAARRGGBB
+        return (nativeRgba & 0xFF00FF00) | ((nativeRgba & 0x000000FF) << 16) | ((nativeRgba >>> 16) & 0x000000FF);
     }
 
     private static int argbToRgbaNative(int argb) {
@@ -95,7 +94,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         int r = (argb >>> 16) & 0xFF;
         int g = (argb >>> 8) & 0xFF;
         int b = argb & 0xFF;
-        if (ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN) {
+        if (IS_BIG_ENDIAN) {
             return (r << 24) | (g << 16) | (b << 8) | a;
         }
         // Little-endian: write [R, G, B, A] in memory as (A << 24) | (B << 16) | (G << 8) | R
@@ -120,13 +119,33 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         checkBounds(startX, startY);
         checkBounds(startX + w - 1, startY + h - 1);
 
-        for (int dy = 0; dy < h; dy++) {
-            int y = startY + dy;
-            int outRow = offset + dy * scansize;
-            for (int dx = 0; dx < w; dx++) {
-                int x = startX + dx;
-                int color = MemoryUtil.memGetInt(this.pointer + (((long) x + (long) y * width) * 4L));
-                rgbArray[outRow + dx] = rgbaNativeToArgb(color);
+        final long basePtr = this.pointer;
+        final long rowStrideBytes = (long) this.width * 4L;
+        long rowPtr = basePtr + ((long) startX + (long) startY * this.width) * 4L;
+
+        if (!IS_BIG_ENDIAN) {
+            for (int dy = 0; dy < h; dy++) {
+                int outIdx = offset + dy * scansize;
+                long pixelPtr = rowPtr;
+                for (int dx = 0; dx < w; dx++) {
+                    final int color = MemoryUtil.memGetInt(pixelPtr);
+                    rgbArray[outIdx++] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16) | ((color >>> 16) & 0x000000FF);
+                    pixelPtr += 4L;
+                }
+                rowPtr += rowStrideBytes;
+            }
+        } else {
+            for (int dy = 0; dy < h; dy++) {
+                int outIdx = offset + dy * scansize;
+                long pixelPtr = rowPtr;
+                for (int dx = 0; dx < w; dx++) {
+                    final int color = MemoryUtil.memGetInt(pixelPtr);
+                    rgbArray[outIdx++] = ((color & 0x000000FF) << 24) | ((color & 0xFF000000) >>> 8)
+                        | ((color & 0x00FF0000) >>> 8)
+                        | ((color & 0x0000FF00) >>> 8);
+                    pixelPtr += 4L;
+                }
+                rowPtr += rowStrideBytes;
             }
         }
 
@@ -181,76 +200,122 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         throw new IOException("Error while decoding PNG data: " + SPNG.spng_strerror(ec));
     }
 
+    public static NativeBackedImage make(byte[] pngBytes) throws IOException {
+        if (!isSpngCpuSupported()) {
+            throw new IOException("Host CPU lacks SSE4.2/AVX/AVX2 required by libspng");
+        }
+        if (pngBytes == null || pngBytes.length == 0) {
+            throw new IOException("Empty PNG data buffer");
+        }
+        final long startNanos = StartupProfiler.isEnabled() ? System.nanoTime() : 0L;
+        ByteBuffer imgBuf = null;
+        try {
+            imgBuf = MemoryUtil.memAlloc(pngBytes.length);
+            imgBuf.put(pngBytes);
+            imgBuf.flip();
+            return decodeDirectBuffer(imgBuf, startNanos);
+        } finally {
+            if (imgBuf != null) {
+                MemoryUtil.memFree(imgBuf);
+            }
+        }
+    }
+
     public static NativeBackedImage make(InputStream stream) throws IOException {
         if (!isSpngCpuSupported()) {
             IOUtils.closeQuietly(stream);
             throw new IOException("Host CPU lacks SSE4.2/AVX/AVX2 required by libspng");
         }
+        final long startNanos = StartupProfiler.isEnabled() ? System.nanoTime() : 0L;
         ByteBuffer imgBuf = null;
 
         try {
-            imgBuf = readResource(stream);
-            imgBuf.rewind();
-
-            try (MemoryStack memoryStack = MemoryStack.stackPush()) {
-                PointerBuffer outSize = memoryStack.mallocPointer(1);
-                spng_ihdr ihdr = spng_ihdr.calloc(memoryStack);
-
-                long ctx = SPNG.spng_ctx_new(0);
-                if (ctx == 0L) {
-                    throw new IOException("Failed to allocate libspng context");
+            if (stream instanceof ByteArrayInputStream) {
+                final int avail = stream.available();
+                if (avail > 0) {
+                    imgBuf = MemoryUtil.memAlloc(avail);
+                    final byte[] tmp = new byte[Math.min(avail, 65536)];
+                    while (true) {
+                        final int read = stream.read(tmp);
+                        if (read <= 0) {
+                            break;
+                        }
+                        imgBuf.put(tmp, 0, read);
+                    }
+                    imgBuf.flip();
+                } else {
+                    imgBuf = readResource(stream);
+                    imgBuf.rewind();
                 }
-                long imageBuffer = 0L;
-                boolean success = false;
-                try {
-                    spngCheck(SPNG.spng_set_image_limits(ctx, 2_097_152, 2_097_152));
-                    // 1 GB PNG file ought to be enough for anyone
-                    spngCheck(SPNG.spng_set_chunk_limits(ctx, 1 << 30, 1 << 30));
-                    spngCheck(SPNG.spng_set_png_buffer(ctx, imgBuf));
-                    spngCheck(SPNG.spng_decoded_image_size(ctx, SPNG.SPNG_FMT_RGBA8, outSize));
-                    final long outSizeLong = outSize.get(0);
-                    if (outSizeLong <= 0L || outSizeLong > (long) MAX_IMAGE_DIM * (long) MAX_IMAGE_DIM) {
-                        throw new IOException(
-                            String.format(
-                                "Could not load image: output buffer size %d invalid or larger than max supported %d x %d",
-                                outSizeLong,
-                                MAX_IMAGE_DIM,
-                                MAX_IMAGE_DIM));
-                    }
-                    final int outSizeI = Math.toIntExact(outSizeLong);
-                    spngCheck(SPNG.spng_get_ihdr(ctx, ihdr));
-                    if (ihdr.width() <= 0 || ihdr.height() <= 0) {
-                        throw new IOException("Invalid PNG dimensions: " + ihdr.width() + "x" + ihdr.height());
-                    }
-
-                    imageBuffer = MemoryUtil.nmemAlloc(outSizeI);
-                    if (imageBuffer == 0L) {
-                        throw new IOException("Failed to allocate " + outSizeI + " bytes for decoded PNG");
-                    }
-                    final int decodeEc = SPNG.nspng_decode_image(
-                        ctx,
-                        imageBuffer,
-                        outSizeI,
-                        SPNG.SPNG_FMT_RGBA8,
-                        SPNG.SPNG_DECODE_TRNS | SPNG.SPNG_DECODE_GAMMA);
-                    spngCheck(decodeEc);
-                    NativeBackedImage img = new NativeBackedImage(ihdr.width(), ihdr.height(), imageBuffer);
-                    success = true;
-                    return img;
-                } finally {
-                    SPNG.spng_ctx_free(ctx);
-                    if (!success && imageBuffer != 0L) {
-                        MemoryUtil.nmemFree(imageBuffer);
-                    }
-                }
+            } else {
+                imgBuf = readResource(stream);
+                imgBuf.rewind();
             }
-
+            return decodeDirectBuffer(imgBuf, startNanos);
         } finally {
             // free
             if (imgBuf != null) {
                 MemoryUtil.memFree(imgBuf);
             }
             IOUtils.closeQuietly(stream);
+        }
+    }
+
+    private static NativeBackedImage decodeDirectBuffer(ByteBuffer imgBuf, long startNanos) throws IOException {
+        try (MemoryStack memoryStack = MemoryStack.stackPush()) {
+            PointerBuffer outSize = memoryStack.mallocPointer(1);
+            spng_ihdr ihdr = spng_ihdr.calloc(memoryStack);
+
+            long ctx = SPNG.spng_ctx_new(0);
+            if (ctx == 0L) {
+                throw new IOException("Failed to allocate libspng context");
+            }
+            long imageBuffer = 0L;
+            boolean success = false;
+            try {
+                spngCheck(SPNG.spng_set_image_limits(ctx, 2_097_152, 2_097_152));
+                // 1 GB PNG file ought to be enough for anyone
+                spngCheck(SPNG.spng_set_chunk_limits(ctx, 1 << 30, 1 << 30));
+                spngCheck(SPNG.spng_set_png_buffer(ctx, imgBuf));
+                spngCheck(SPNG.spng_decoded_image_size(ctx, SPNG.SPNG_FMT_RGBA8, outSize));
+                final long outSizeLong = outSize.get(0);
+                if (outSizeLong <= 0L || outSizeLong > (long) MAX_IMAGE_DIM * (long) MAX_IMAGE_DIM) {
+                    throw new IOException(
+                        String.format(
+                            "Could not load image: output buffer size %d invalid or larger than max supported %d x %d",
+                            outSizeLong,
+                            MAX_IMAGE_DIM,
+                            MAX_IMAGE_DIM));
+                }
+                final int outSizeI = Math.toIntExact(outSizeLong);
+                spngCheck(SPNG.spng_get_ihdr(ctx, ihdr));
+                if (ihdr.width() <= 0 || ihdr.height() <= 0) {
+                    throw new IOException("Invalid PNG dimensions: " + ihdr.width() + "x" + ihdr.height());
+                }
+
+                imageBuffer = MemoryUtil.nmemAlloc(outSizeI);
+                if (imageBuffer == 0L) {
+                    throw new IOException("Failed to allocate " + outSizeI + " bytes for decoded PNG");
+                }
+                final int decodeEc = SPNG.nspng_decode_image(
+                    ctx,
+                    imageBuffer,
+                    outSizeI,
+                    SPNG.SPNG_FMT_RGBA8,
+                    SPNG.SPNG_DECODE_TRNS | SPNG.SPNG_DECODE_GAMMA);
+                spngCheck(decodeEc);
+                NativeBackedImage img = new NativeBackedImage(ihdr.width(), ihdr.height(), imageBuffer);
+                success = true;
+                if (startNanos != 0L) {
+                    StartupProfiler.recordPngDecode(System.nanoTime() - startNanos);
+                }
+                return img;
+            } finally {
+                SPNG.spng_ctx_free(ctx);
+                if (!success && imageBuffer != 0L) {
+                    MemoryUtil.nmemFree(imageBuffer);
+                }
+            }
         }
     }
 
@@ -276,12 +341,12 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
                     }
                 }
             } else {
-                int sizeGuess = 4096;
+                int allocSize = 4096;
                 try {
-                    sizeGuess = Math.max(4096, Math.min(16 * 1024 * 1024, inputStream.available()));
+                    allocSize = Math.max(4096, Math.min(16 * 1024 * 1024, inputStream.available()));
                 } catch (IOException ignored) {}
 
-                byteBuffer = MemoryUtil.memAlloc(sizeGuess * 2);
+                byteBuffer = MemoryUtil.memAlloc(allocSize);
                 ReadableByteChannel readableByteChannel = new FastByteChannel(inputStream);
 
                 while (readableByteChannel.read(byteBuffer) != -1) {
