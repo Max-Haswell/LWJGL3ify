@@ -43,10 +43,36 @@ jobs:
         run: chmod +x gradlew
 
       - name: Prepare CI workspace
-        run: ./gradlew --build-cache --stacktrace setupCIWorkspace
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --build-cache --stacktrace setupCIWorkspace 2>&1 | tee /tmp/setup-ci.log || {
+            {
+              echo "### setupCIWorkspace failure (last 100 lines)"
+              echo '```'
+              tail -n 100 /tmp/setup-ci.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            TAIL_MSG="$(tail -n 40 /tmp/setup-ci.log | tr '\n' '|' | cut -c1-3500)"
+            echo "::error title=setupCIWorkspace failed::${TAIL_MSG}"
+            exit 1
+          }
 
       - name: Build and test on Java 27
-        run: ./gradlew --build-cache --stacktrace assemble build
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --build-cache --stacktrace assemble build 2>&1 | tee /tmp/build.log || {
+            {
+              echo "### build failure (last 100 lines)"
+              echo '```'
+              tail -n 100 /tmp/build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            TAIL_MSG="$(tail -n 40 /tmp/build.log | tr '\n' '|' | cut -c1-3500)"
+            echo "::error title=build failed::${TAIL_MSG}"
+            exit 1
+          }
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v5
