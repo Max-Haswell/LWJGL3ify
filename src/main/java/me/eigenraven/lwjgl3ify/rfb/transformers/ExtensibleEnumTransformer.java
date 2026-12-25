@@ -82,6 +82,9 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
             }
         }
 
+        if (classNode.methods == null || classNode.fields == null) {
+            return false;
+        }
         final Type classType = Type.getObjectType(className.replace('.', '/'));
         Type array = Type.getType("[" + classType.getDescriptor());
         final int flags = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC;
@@ -239,7 +242,9 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
 
             mtd.access |= Opcodes.ACC_SYNCHRONIZED;
             mtd.instructions.clear();
-            mtd.localVariables.clear();
+            if (mtd.localVariables != null) {
+                mtd.localVariables.clear();
+            }
             if (mtd.tryCatchBlocks != null) {
                 mtd.tryCatchBlocks.clear();
             }

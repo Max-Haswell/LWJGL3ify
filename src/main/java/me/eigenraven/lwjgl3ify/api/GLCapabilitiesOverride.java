@@ -16,7 +16,8 @@ public final class GLCapabilitiesOverride {
 
     /** May be called before or during Display.create(); capabilities are rebuilt at the end of create(). */
     public static void set(Set<String> capabilityNames) {
-        caps = Collections.unmodifiableSet(new HashSet<>(capabilityNames));
+        caps = (capabilityNames == null || capabilityNames.isEmpty()) ? Collections.emptySet()
+            : Collections.unmodifiableSet(new HashSet<>(capabilityNames));
         if (Display.isCreated() && !Display.hasGLContext()) {
             GLContext.refreshCapabilities();
         }

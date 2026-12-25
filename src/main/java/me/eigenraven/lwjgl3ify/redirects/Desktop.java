@@ -5,6 +5,7 @@ import java.net.URI;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.sdl.SDLMisc;
+import org.lwjglx.Sys;
 
 import me.eigenraven.lwjgl3ify.client.MainThreadExec;
 
@@ -22,8 +23,12 @@ public final class Desktop {
     }
 
     public void browse(URI uri) {
+        if (uri == null) {
+            return;
+        }
         final String uriString = uri.toString();
         LOGGER.info("Opening URL via SDL: {}", uriString);
+        Sys.initialize();
         MainThreadExec.runOnMainThread(() -> { SDLMisc.SDL_OpenURL(uriString); });
     }
 }

@@ -99,7 +99,7 @@ public class ClientProxy extends CommonProxy {
     @SubscribeEvent
     @SuppressWarnings("unused") // event handler
     public void onConfigChange(final ConfigChangedEvent.OnConfigChangedEvent event) {
-        if (!event.modID.equals("lwjgl3ify")) {
+        if (!"lwjgl3ify".equals(event.modID)) {
             return;
         }
         Config.config.save();

@@ -26,10 +26,13 @@
  */
 package org.lwjglx.util.mapped;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.net.URLClassLoader;
 
 import org.lwjglx.LWJGLUtil;
@@ -81,15 +84,48 @@ public class MappedObjectClassLoader extends URLClassLoader {
         return true;
     }
 
+    private static URL[] getClasspathURLs(Class<?> mainClass) {
+        ClassLoader cl = mainClass.getClassLoader();
+        if (cl instanceof URLClassLoader urlCl) {
+            return urlCl.getURLs();
+        }
+        String classpath = System.getProperty("java.class.path", "");
+        if (classpath.isEmpty()) {
+            return new URL[0];
+        }
+        String[] entries = classpath.split(File.pathSeparator);
+        URL[] urls = new URL[entries.length];
+        int count = 0;
+        for (String entry : entries) {
+            if (entry.isEmpty()) {
+                continue;
+            }
+            try {
+                urls[count++] = new File(entry).toURI()
+                    .toURL();
+            } catch (MalformedURLException ignored) {}
+        }
+        if (count == urls.length) {
+            return urls;
+        }
+        URL[] trimmed = new URL[count];
+        System.arraycopy(urls, 0, trimmed, 0, count);
+        return trimmed;
+    }
+
     private MappedObjectClassLoader(Class<?> mainClass) {
-        super(((URLClassLoader) mainClass.getClassLoader()).getURLs());
+        super(getClasspathURLs(mainClass));
     }
 
     protected synchronized Class<?> loadMappedObject() throws ClassNotFoundException {
         final String name = MappedObject.class.getName();
         String className = name.replace('.', '/');
 
-        byte[] bytecode = readStream(this.getResourceAsStream(className.concat(".class")));
+        InputStream in = this.getResourceAsStream(className.concat(".class"));
+        if (in == null) {
+            throw new ClassNotFoundException(name);
+        }
+        byte[] bytecode = readStream(in);
 
         long t0 = System.nanoTime();
         bytecode = MappedObjectTransformer.transformMappedObject(bytecode);
@@ -119,7 +155,11 @@ public class MappedObjectClassLoader extends URLClassLoader {
             || name.equals((MappedObjectTransformer.class.getName()))
             || name.equals((CacheUtil.class.getName())))) return super.loadClass(name, resolve);
 
-        byte[] bytecode = readStream(this.getResourceAsStream(className.concat(".class")));
+        InputStream resourceStream = this.getResourceAsStream(className.concat(".class"));
+        if (resourceStream == null) {
+            return super.loadClass(name, resolve);
+        }
+        byte[] bytecode = readStream(resourceStream);
 
         // Classes in this package do not get transformed, but need to go through here because we have transformed
         // MappedObject.
@@ -165,7 +205,7 @@ public class MappedObjectClassLoader extends URLClassLoader {
                 len += got;
             }
         } catch (IOException exc) {
-            // stop!
+            throw new RuntimeException("Failed to read class bytecode stream", exc);
         } finally {
             try {
                 in.close();

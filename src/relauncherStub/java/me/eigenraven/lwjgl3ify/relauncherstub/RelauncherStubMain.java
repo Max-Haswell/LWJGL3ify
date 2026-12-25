@@ -1,8 +1,11 @@
 package me.eigenraven.lwjgl3ify.relauncherstub;
 
 import java.awt.GraphicsEnvironment;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
@@ -18,6 +21,7 @@ public class RelauncherStubMain {
     public void run(String[] args) throws Throwable {
         if (args.length < 4) {
             System.err.println("Missing arguments");
+            System.exit(1);
             return;
         }
         final long parentPid = Long.parseLong(args[0]);
@@ -63,6 +67,11 @@ public class RelauncherStubMain {
             e.printStackTrace(System.err);
             final StringWriter traceWriter = new StringWriter();
             e.printStackTrace(new PrintWriter(traceWriter));
+            if (args.length >= 4 && args[3] != null && !args[3].isEmpty()) {
+                try {
+                    Files.deleteIfExists(Paths.get(args[3]));
+                } catch (IOException | RuntimeException ignored) {}
+            }
             if (!GraphicsEnvironment.isHeadless()) {
                 try {
                     SwingUtilities.invokeAndWait(() -> {
@@ -76,6 +85,7 @@ public class RelauncherStubMain {
                     // already printed to stderr
                 }
             }
+            System.exit(1);
         }
     }
 }

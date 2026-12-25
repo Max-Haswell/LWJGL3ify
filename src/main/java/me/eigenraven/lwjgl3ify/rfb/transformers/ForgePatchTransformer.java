@@ -246,7 +246,7 @@ public class ForgePatchTransformer implements RfbClassTransformer {
                 oldMethod.name,
                 oldMethod.desc,
                 oldMethod.signature,
-                null);
+                oldMethod.exceptions == null ? null : oldMethod.exceptions.toArray(new String[0]));
             final InsnList insns = newMethod.instructions;
             insns.clear();
             final InstructionAdapter ihelp = new InstructionAdapter(newMethod);
@@ -284,24 +284,21 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             return;
         }
         final InsnList insns = mStep.instructions;
-        AbstractInsnNode retNode = null;
-        for (int i = insns.size() - 1; i >= 0; i--) {
-            final AbstractInsnNode in = insns.get(i);
+        int injected = 0;
+        for (AbstractInsnNode in = insns.getFirst(); in != null; in = in.getNext()) {
             if (in.getOpcode() == RETURN) {
-                retNode = in;
-                break;
+                final MethodInsnNode myCall = new MethodInsnNode(
+                    INVOKESTATIC,
+                    "me/eigenraven/lwjgl3ify/redirects/ProgressBar",
+                    "onProgressUpdate",
+                    "()V",
+                    false);
+                insns.insertBefore(in, myCall);
+                injected++;
             }
         }
-        if (retNode == null) {
+        if (injected == 0) {
             logger.warn("Could not find RETURN in ProgressBar.step(String)V");
-            return;
         }
-        final MethodInsnNode myCall = new MethodInsnNode(
-            INVOKESTATIC,
-            "me/eigenraven/lwjgl3ify/redirects/ProgressBar",
-            "onProgressUpdate",
-            "()V",
-            false);
-        insns.insertBefore(retNode, myCall);
     }
 }

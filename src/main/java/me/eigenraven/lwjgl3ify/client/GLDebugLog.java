@@ -110,9 +110,21 @@ public class GLDebugLog {
     }
 
     public static void setupDebugMessageCallback() {
-        GLCapabilities caps = GL.getCapabilities();
+        GLCapabilities caps;
+        try {
+            caps = GL.getCapabilities();
+        } catch (IllegalStateException ignored) {
+            return;
+        }
+        if (caps == null) {
+            return;
+        }
         final java.io.PrintStream stream = org.lwjgl.system.APIUtil.DEBUG_STREAM;
         if (caps.OpenGL43) {
+            if (debugMessageCallback != null) {
+                debugMessageCallback.free();
+                debugMessageCallback = null;
+            }
             org.lwjgl.system.APIUtil.apiLog("[GL] Using OpenGL 4.3 for error logging.");
             debugMessageCallback = GLDebugMessageCallback
                 .create((source, type, id, severity, length, message, userParam) -> {

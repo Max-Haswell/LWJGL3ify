@@ -99,15 +99,19 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
         final ClassNode outputNode = new ClassNode(org.objectweb.asm.Opcodes.ASM9);
         final ClassVisitor visitor = new EscapingClassRemapper(outputNode);
 
+        boolean completed = false;
         try {
             inputNode.accept(visitor);
+            completed = true;
         } catch (Lwjgl3AwareException e) {
             return false;
         } catch (Exception e) {
             Lwjgl3ifyCoremod.LOGGER.warn("Couldn't remap class {}", className, e);
             return false;
         } finally {
-            // ThreadLocal cleaned after reading below
+            if (!completed) {
+                transformedFlag.remove();
+            }
         }
 
         final boolean didTransform = Boolean.TRUE.equals(transformedFlag.get());

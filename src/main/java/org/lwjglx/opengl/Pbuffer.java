@@ -213,21 +213,23 @@ public final class Pbuffer extends DrawableGL {
 
     private static PeerInfo createPbuffer(int width, int height, PixelFormat pixel_format, ContextAttribs attribs,
         RenderTexture renderTexture) throws LWJGLException {
+        DisplayImplementation impl = Display.getImplementation();
+        if (impl == null) {
+            throw new LWJGLException("Pbuffers are not supported in lwjgl3ify");
+        }
         if (renderTexture == null) {
             // Though null is a perfectly valid argument, Matrox Parhelia drivers expect
             // a 0 terminated list, or else they crash. Supplying NULL or 0, should
             // cause the drivers to use default settings
             IntBuffer defaultAttribs = BufferUtils.createIntBuffer(1);
-            return Display.getImplementation()
-                .createPbuffer(width, height, pixel_format, attribs, null, defaultAttribs);
-        } else return Display.getImplementation()
-            .createPbuffer(
-                width,
-                height,
-                pixel_format,
-                attribs,
-                renderTexture.pixelFormatCaps,
-                renderTexture.pBufferAttribs);
+            return impl.createPbuffer(width, height, pixel_format, attribs, null, defaultAttribs);
+        } else return impl.createPbuffer(
+            width,
+            height,
+            pixel_format,
+            attribs,
+            renderTexture.pixelFormatCaps,
+            renderTexture.pBufferAttribs);
     }
 
     /**
@@ -239,8 +241,8 @@ public final class Pbuffer extends DrawableGL {
      */
     public synchronized boolean isBufferLost() {
         checkDestroyed();
-        return Display.getImplementation()
-            .isBufferLost(peer_info);
+        DisplayImplementation impl = Display.getImplementation();
+        return impl == null || impl.isBufferLost(peer_info);
     }
 
     /**
@@ -249,8 +251,8 @@ public final class Pbuffer extends DrawableGL {
      * @return a bitmask of Pbuffer capabilities.
      */
     public static int getCapabilities() {
-        return Display.getImplementation()
-            .getPbufferCapabilities();
+        DisplayImplementation impl = Display.getImplementation();
+        return impl == null ? 0 : impl.getPbufferCapabilities();
     }
 
     // -----------------------------------------------------------------------------------------
@@ -271,8 +273,11 @@ public final class Pbuffer extends DrawableGL {
      */
     public synchronized void setAttrib(int attrib, int value) {
         checkDestroyed();
-        Display.getImplementation()
-            .setPbufferAttrib(peer_info, attrib, value);
+        DisplayImplementation impl = Display.getImplementation();
+        if (impl == null) {
+            throw new UnsupportedOperationException("Pbuffers are not supported in lwjgl3ify");
+        }
+        impl.setPbufferAttrib(peer_info, attrib, value);
     }
 
     /**
@@ -284,8 +289,11 @@ public final class Pbuffer extends DrawableGL {
      */
     public synchronized void bindTexImage(int buffer) {
         checkDestroyed();
-        Display.getImplementation()
-            .bindTexImageToPbuffer(peer_info, buffer);
+        DisplayImplementation impl = Display.getImplementation();
+        if (impl == null) {
+            throw new UnsupportedOperationException("Pbuffers are not supported in lwjgl3ify");
+        }
+        impl.bindTexImageToPbuffer(peer_info, buffer);
     }
 
     /**
@@ -295,8 +303,11 @@ public final class Pbuffer extends DrawableGL {
      */
     public synchronized void releaseTexImage(int buffer) {
         checkDestroyed();
-        Display.getImplementation()
-            .releaseTexImageFromPbuffer(peer_info, buffer);
+        DisplayImplementation impl = Display.getImplementation();
+        if (impl == null) {
+            throw new UnsupportedOperationException("Pbuffers are not supported in lwjgl3ify");
+        }
+        impl.releaseTexImageFromPbuffer(peer_info, buffer);
     }
 
     /**

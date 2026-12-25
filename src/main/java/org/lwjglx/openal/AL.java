@@ -47,6 +47,7 @@ public class AL {
             }
 
             boolean deviceOwned = true;
+            long createdContextHandle = 0L;
             try {
                 final ALCCapabilities deviceCaps = org.lwjgl.openal.ALC.createCapabilities(deviceHandle);
                 org.lwjgl.openal.ALC.setCapabilities(deviceCaps);
@@ -87,26 +88,35 @@ public class AL {
                         throw new LWJGLException("Could not create OpenAL context for device: "
                             + (deviceArguments == null ? "default" : deviceArguments));
                     }
+                    createdContextHandle = contextHandle;
 
                     if (!org.lwjgl.openal.ALC10.alcMakeContextCurrent(contextHandle)) {
-                        org.lwjgl.openal.ALC10.alcDestroyContext(contextHandle);
                         throw new LWJGLException("Could not make OpenAL context current");
                     }
 
+                    org.lwjgl.openal.AL.createCapabilities(deviceCaps);
                     alcDevice = new ALCdevice(deviceHandle);
                     alcContext = new ALCcontext(contextHandle);
-                    org.lwjgl.openal.AL.createCapabilities(deviceCaps);
+                    alcDevice.addContext(alcContext);
                     created = true;
                     deviceOwned = false;
                 }
             } catch (LWJGLException e) {
                 if (deviceOwned) {
+                    if (createdContextHandle != 0L) {
+                        org.lwjgl.openal.ALC10.alcMakeContextCurrent(0L);
+                        org.lwjgl.openal.ALC10.alcDestroyContext(createdContextHandle);
+                    }
                     org.lwjgl.openal.ALC.setCapabilities(null);
                     org.lwjgl.openal.ALC10.alcCloseDevice(deviceHandle);
                 }
                 throw e;
             } catch (Throwable t) {
                 if (deviceOwned) {
+                    if (createdContextHandle != 0L) {
+                        org.lwjgl.openal.ALC10.alcMakeContextCurrent(0L);
+                        org.lwjgl.openal.ALC10.alcDestroyContext(createdContextHandle);
+                    }
                     org.lwjgl.openal.ALC.setCapabilities(null);
                     org.lwjgl.openal.ALC10.alcCloseDevice(deviceHandle);
                 }

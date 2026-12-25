@@ -363,7 +363,7 @@ public class MappedObjectTransformer {
             @Override
             protected String getCommonSuperClass(String a, String b) {
                 // HACK: prevent user-code static-initialization-blocks to be executed
-                if (is_currently_computing_frames && !a.startsWith("java/") || !b.startsWith("java/"))
+                if (is_currently_computing_frames && (!a.startsWith("java/") || !b.startsWith("java/")))
                     return "java/lang/Object";
 
                 return super.getCommonSuperClass(a, b);
@@ -473,7 +473,7 @@ public class MappedObjectTransformer {
             private void generateAlignGetter(final MappedSubtypeInfo mappedSubtype) {
                 MethodVisitor mv = super.visitMethod(ACC_PUBLIC, ALIGN_METHOD_NAME, "()I", null, null);
                 mv.visitCode();
-                visitIntNode(mv, mappedSubtype.sizeof);
+                visitIntNode(mv, mappedSubtype.align);
                 mv.visitInsn(IRETURN);
                 mv.visitMaxs(1, 1);
                 mv.visitEnd();

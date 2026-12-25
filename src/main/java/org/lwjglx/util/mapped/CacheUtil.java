@@ -98,9 +98,11 @@ public final class CacheUtil {
         ByteBuffer buffer = ByteBuffer.allocateDirect(size + CACHE_LINE_SIZE);
 
         // Align to cache line.
-        if (MemoryUtil.getAddress(buffer) % CACHE_LINE_SIZE != 0) {
+        final long addr = MemoryUtil.getAddress(buffer);
+        final long rem = addr % CACHE_LINE_SIZE;
+        if (rem != 0L) {
             // Round up to cache line boundary
-            buffer.position(CACHE_LINE_SIZE - (int) (MemoryUtil.getAddress(buffer) & (CACHE_LINE_SIZE - 1)));
+            buffer.position((int) (CACHE_LINE_SIZE - rem));
         }
 
         buffer.limit(buffer.position() + size);

@@ -128,14 +128,14 @@ public class Downloader {
                         } else {
                             // Classifiers
                             final JsonObject elNatives = elLibrary.getAsJsonObject("natives");
-                            if (!elNatives.has(os)) {
+                            if (elNatives == null || !elNatives.has(os)) {
                                 continue;
                             }
                             final String classifier = elNatives.getAsJsonPrimitive(os)
                                 .getAsString()
                                 .replace("${arch}", archBits);
                             final JsonObject elClassifiers = elDownloads.getAsJsonObject("classifiers");
-                            if (!elClassifiers.has(classifier)) {
+                            if (elClassifiers == null || !elClassifiers.has(classifier)) {
                                 throw new IllegalStateException(
                                     "Missing download for " + elGav + " classifier " + classifier);
                             }
@@ -143,10 +143,11 @@ public class Downloader {
                             final DownloadTask task = addArtifactDownload(elGav + ":" + classifier, elArtifact, tasks);
                             nativePaths.add(task.targetLocation());
                         }
-                    } else {
+                    } else if (elLibrary.has("url")) {
                         // Maven artifact
-                        final String elMavenUrl = elLibrary.getAsJsonPrimitive("url")
+                        final String rawMavenUrl = elLibrary.getAsJsonPrimitive("url")
                             .getAsString();
+                        final String elMavenUrl = rawMavenUrl.endsWith("/") ? rawMavenUrl : rawMavenUrl + "/";
                         final GavCoords gav = new GavCoords(elGav);
                         if (gav.mArtifact.equals("lwjgl3ify")) {
                             continue;
@@ -171,7 +172,7 @@ public class Downloader {
 
             for (Iterator<DownloadTask> it = tasks.iterator(); it.hasNext();) {
                 final DownloadTask task = it.next();
-                if (Files.exists(task.targetLocation)) {
+                if (isValidExistingFile(task.targetLocation)) {
                     // already downloaded, skip
                     it.remove();
                 }
@@ -199,12 +200,17 @@ public class Downloader {
                 cacheLock = cacheChannel.lock();
             }
 
-            if (!tasks.isEmpty()) {
+            final List<DownloadTask> pendingTasks = new ArrayList<>(tasks.size());
+            for (DownloadTask task : tasks) {
+                if (!isValidExistingFile(task.targetLocation())) {
+                    pendingTasks.add(task);
+                }
+            }
+            tasks.clear();
+
+            if (!pendingTasks.isEmpty()) {
                 LetsEncryptAdder.addLetsEncryptCertificates();
             }
-
-            final List<DownloadTask> pendingTasks = new ArrayList<>(tasks);
-            tasks.clear();
 
             final ExecutorService executor = Executors.newFixedThreadPool(4, r -> {
                 final Thread t = new Thread(r);
@@ -258,6 +264,14 @@ public class Downloader {
 
         } catch (Exception e) {
             throw Throwables.propagate(e);
+        }
+    }
+
+    private static boolean isValidExistingFile(Path path) {
+        try {
+            return Files.isRegularFile(path) && Files.size(path) > 0L;
+        } catch (IOException e) {
+            return false;
         }
     }
 
@@ -402,21 +416,41 @@ public class Downloader {
             for (int retries = 0; retries < 5; retries++) {
                 HttpURLConnection conn = null;
                 try {
-                    conn = (HttpURLConnection) sourceUrl.openConnection();
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(60000);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("http.agent", "curl/8.18.0");
-                    conn.setRequestProperty("User-Agent", "curl/8.18.0");
-                    conn.setRequestMethod("GET");
-                    conn.setRequestProperty("Accept", "*/*");
-                    conn.connect();
-                    final int status = conn.getResponseCode();
-                    if (status < 200 || status >= 300) {
-                        throw new IOException("Unexpected HTTP status " + status + " " + conn.getResponseMessage());
+                    URL currentUrl = sourceUrl;
+                    for (int redirects = 0; redirects < 10; redirects++) {
+                        conn = (HttpURLConnection) currentUrl.openConnection();
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(60000);
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setRequestProperty("http.agent", "curl/8.18.0");
+                        conn.setRequestProperty("User-Agent", "curl/8.18.0");
+                        conn.setRequestMethod("GET");
+                        conn.setRequestProperty("Accept", "*/*");
+                        conn.connect();
+                        final int status = conn.getResponseCode();
+                        if (status == HttpURLConnection.HTTP_MOVED_PERM || status == HttpURLConnection.HTTP_MOVED_TEMP
+                            || status == HttpURLConnection.HTTP_SEE_OTHER
+                            || status == 307
+                            || status == 308) {
+                            final String location = conn.getHeaderField("Location");
+                            if (location == null || location.isEmpty()) {
+                                throw new IOException("Redirect without Location header for " + currentUrl);
+                            }
+                            conn.disconnect();
+                            conn = null;
+                            currentUrl = new URL(currentUrl, location);
+                            continue;
+                        }
+                        if (status < 200 || status >= 300) {
+                            throw new IOException("Unexpected HTTP status " + status + " " + conn.getResponseMessage());
+                        }
+                        try (InputStream in = conn.getInputStream()) {
+                            data = IOUtils.toByteArray(in);
+                        }
+                        break;
                     }
-                    try (InputStream in = conn.getInputStream()) {
-                        data = IOUtils.toByteArray(in);
+                    if (data == null) {
+                        throw new IOException("Too many redirects while downloading " + sourceUrl);
                     }
                     if (checksum != null) {
                         final byte[] dataSum = DigestUtils.sha1(data);
@@ -446,6 +480,13 @@ public class Downloader {
                         }
                     }
                     if (retries != 4) {
+                        try {
+                            Thread.sleep(500L * (retries + 1));
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread()
+                                .interrupt();
+                            throw new IOException("Download interrupted for " + targetLocation, ie);
+                        }
                         continue;
                     } else {
                         if (e instanceof IOException) {

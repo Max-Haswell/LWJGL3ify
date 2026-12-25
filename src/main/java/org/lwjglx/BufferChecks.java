@@ -186,6 +186,9 @@ public class BufferChecks {
      */
     public static void checkBufferSize(Buffer buf, int size) {
         if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() < size)) {
+            if (buf == null) {
+                throw new IllegalArgumentException("Buffer is null");
+            }
             throwBufferSizeException(buf, size);
         }
     }
@@ -269,16 +272,29 @@ public class BufferChecks {
     }
 
     public static void checkBuffer(PointerBuffer buf, int size) {
-        if (LWJGLUtil.CHECKS && buf.remaining() < size) {
+        if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() < size)) {
+            if (buf == null) {
+                throw new IllegalArgumentException("PointerBuffer is null");
+            }
             throwBufferSizeException(buf, size);
         }
     }
 
     public static void checkArray(Object[] array, int size) {
-        if (LWJGLUtil.CHECKS && array.length < size) throwArraySizeException(array, size);
+        if (LWJGLUtil.CHECKS && (array == null || array.length < size)) {
+            if (array == null) {
+                throw new IllegalArgumentException("Invalid array");
+            }
+            throwArraySizeException(array, size);
+        }
     }
 
     public static void checkArray(long[] array, int size) {
-        if (LWJGLUtil.CHECKS && array.length < size) throwArraySizeException(array, size);
+        if (LWJGLUtil.CHECKS && (array == null || array.length < size)) {
+            if (array == null) {
+                throw new IllegalArgumentException("Invalid array");
+            }
+            throwArraySizeException(array, size);
+        }
     }
 }

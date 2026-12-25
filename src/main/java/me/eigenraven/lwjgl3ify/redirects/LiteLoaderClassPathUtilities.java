@@ -31,16 +31,19 @@ public abstract class LiteLoaderClassPathUtilities {
     private static final MethodHandle rfg$addURL;
 
     static {
+        MethodHandle mh = null;
         try {
             final Class<URLClassLoader> uclClass = URLClassLoader.class;
             final Method addURL = uclClass.getDeclaredMethod("addURL", URL.class);
             addURL.setAccessible(true);
             // Allowed by our add-opens flags
-            rfg$addURL = MethodHandles.lookup()
+            mh = MethodHandles.lookup()
                 .unreflect(addURL);
         } catch (Throwable t) {
-            throw new RuntimeException(t);
+            // May be blocked on JDK 17+ without --add-opens java.base/java.net=ALL-UNNAMED;
+            // ExtensibleClassLoader.addURL does not need this handle.
         }
+        rfg$addURL = mh;
     }
 
     public static void injectIntoClassPath(URLClassLoader classLoader, URL url, InjectionStrategy strategy) {
@@ -65,7 +68,7 @@ public abstract class LiteLoaderClassPathUtilities {
         }
         if (classLoader instanceof ExtensibleClassLoader) {
             ((ExtensibleClassLoader) classLoader).addURL(url);
-        } else {
+        } else if (rfg$addURL != null) {
             try {
                 rfg$addURL.invokeExact((URLClassLoader) classLoader, (URL) url);
             } catch (Throwable t) {

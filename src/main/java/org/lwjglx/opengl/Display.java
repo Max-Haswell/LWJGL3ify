@@ -369,7 +369,7 @@ public class Display {
         });
 
         if (glCtxEnabled) {
-            Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext));
+            MainThreadExec.runOnMainThread(() -> Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext)));
             GL.create(SDLVideo::SDL_GL_GetProcAddress);
             drawable = new DrawableGL();
             drawable.makeCurrent();
@@ -560,7 +560,7 @@ public class Display {
                     dm));
             MainThreadExec.runOnMainThread(() -> {
                 // In the manual Windows borderless mode the size follows the monitor, as in real fullscreen
-                if (!windowsBorderlessActive) {
+                if (!windowsBorderlessActive && sdlWindow != NULL) {
                     SDL_SetWindowSize(sdlWindow, dm.getWidth(), dm.getHeight());
                 }
             });
@@ -639,7 +639,11 @@ public class Display {
         windowTitle = title != null ? title : "";
         final String actualTitle = windowTitle;
         if (isCreated() && sdlWindow != NULL) {
-            MainThreadExec.runOnMainThread(() -> { Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, actualTitle)); });
+            MainThreadExec.runOnMainThread(() -> {
+                if (sdlWindow != NULL) {
+                    Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, actualTitle));
+                }
+            });
         }
     }
 
@@ -698,21 +702,30 @@ public class Display {
             return savedIcons.length;
         }
 
-        try (MemoryStack stack = stackPush()) {
+        final ByteBuffer[] iconCopies = new ByteBuffer[icons.length];
+        int validCount = 0;
+        for (ByteBuffer bb : icons) {
+            if (bb != null && bb.remaining() > 0) {
+                ByteBuffer copy = ByteBuffer.allocate(bb.remaining());
+                copy.put(bb.duplicate());
+                copy.flip();
+                iconCopies[validCount++] = copy;
+            }
+        }
+        if (validCount == 0) {
+            return 0;
+        }
+        final int count = validCount;
+        return MainThreadExec.runOnMainThread(() -> {
+            final long window = sdlWindow;
+            if (window == NULL) {
+                return 0;
+            }
             SDL_Surface iconSet = null;
-            SDL_Surface[] extraSurfaces = new SDL_Surface[icons.length];
+            SDL_Surface[] extraSurfaces = new SDL_Surface[count];
             int extraCount = 0;
             try {
-                java.util.List<ByteBuffer> validIcons = new java.util.ArrayList<>(icons.length);
-                for (ByteBuffer bb : icons) {
-                    if (bb != null && bb.remaining() > 0) {
-                        validIcons.add(bb);
-                    }
-                }
-                if (validIcons.isEmpty()) {
-                    return 0;
-                }
-                ByteBuffer[] sortedIcons = validIcons.toArray(new ByteBuffer[0]);
+                ByteBuffer[] sortedIcons = Arrays.copyOf(iconCopies, count);
                 // Make sure to use the largest icon first
                 Arrays.sort(sortedIcons, Comparator.comparingInt(bb -> -bb.remaining()));
                 for (int icon = 0; icon < sortedIcons.length; icon++) {
@@ -751,7 +764,9 @@ public class Display {
                 for (int i = 0; i < extraCount; i++) {
                     SDL_AddSurfaceAlternateImage(iconSet, extraSurfaces[i]);
                 }
-                SDL_SetWindowIcon(getWindow(), iconSet);
+                if (sdlWindow != NULL) {
+                    SDL_SetWindowIcon(sdlWindow, iconSet);
+                }
             } finally {
                 for (int i = 0; i < extraCount; i++) {
                     if (extraSurfaces[i] != null) {
@@ -762,8 +777,8 @@ public class Display {
                     SDL_DestroySurface(iconSet);
                 }
             }
-        }
-        return icons.length;
+            return count;
+        });
     }
 
     public static synchronized void setResizable(boolean resizable) {
@@ -867,12 +882,16 @@ public class Display {
 
     public static void releaseContext() {
         if (!hasGLContext || sdlWindow == NULL) return;
-        glContextMutex.lock();
-        try {
-            SDL_GL_MakeCurrent(sdlWindow, NULL);
-        } finally {
-            glContextMutex.unlock();
-        }
+        MainThreadExec.runOnMainThread(() -> {
+            glContextMutex.lock();
+            try {
+                if (sdlWindow != NULL) {
+                    SDL_GL_MakeCurrent(sdlWindow, NULL);
+                }
+            } finally {
+                glContextMutex.unlock();
+            }
+        });
     }
 
     public static boolean isCurrent() {
@@ -882,12 +901,16 @@ public class Display {
 
     public static void makeCurrent() {
         if (!hasGLContext || sdlWindow == NULL || sdlMainGlContext == NULL) return;
-        glContextMutex.lock();
-        try {
-            SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext);
-        } finally {
-            glContextMutex.unlock();
-        }
+        MainThreadExec.runOnMainThread(() -> {
+            glContextMutex.lock();
+            try {
+                if (sdlWindow != NULL && sdlMainGlContext != NULL) {
+                    SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext);
+                }
+            } finally {
+                glContextMutex.unlock();
+            }
+        });
     }
 
     public static java.lang.String getAdapter() {
@@ -913,15 +936,19 @@ public class Display {
     }
 
     public static float getPixelScaleFactor() {
-        if (!isCreated()) {
+        if (!isCreated() || sdlWindow == NULL) {
             return 1.0f;
         }
-        return (float) MainThreadExec.runOnMainThread(() -> SDL_GetWindowPixelDensity(sdlWindow));
+        return (float) MainThreadExec.runOnMainThread(() -> sdlWindow != NULL ? SDL_GetWindowPixelDensity(sdlWindow) : 1.0f);
     }
 
     public static void setSwapInterval(int value) {
-        if (!hasGLContext) return;
-        MainThreadExec.runOnMainThread(() -> { SDL_GL_SetSwapInterval(value); });
+        if (!hasGLContext || sdlWindow == NULL) return;
+        MainThreadExec.runOnMainThread(() -> {
+            if (sdlWindow != NULL) {
+                SDL_GL_SetSwapInterval(value);
+            }
+        });
     }
 
     public static void setDisplayConfiguration(float gamma, float brightness, float contrast) {

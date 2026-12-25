@@ -57,7 +57,7 @@ public class KeyCodes {
 
     public static int sdlKeycodeToLwjgl(int sdlKeycode) {
         return switch (sdlKeycode) {
-            case -1 -> Keyboard.KEY_UNLABELED;
+            case SDLK_UNKNOWN, -1 -> Keyboard.KEY_UNLABELED;
             case SDLK_ESCAPE -> Keyboard.KEY_ESCAPE;
             case SDLK_BACKSPACE -> Keyboard.KEY_BACK;
             case SDLK_TAB -> Keyboard.KEY_TAB;
@@ -199,7 +199,7 @@ public class KeyCodes {
 
     public static int sdlScancodeToLwjgl(int sdlScancode) {
         return switch (sdlScancode) {
-            case -1 -> Keyboard.KEY_UNLABELED;
+            case SDL_SCANCODE_UNKNOWN, -1 -> Keyboard.KEY_UNLABELED;
             case SDL_SCANCODE_ESCAPE -> Keyboard.KEY_ESCAPE;
             case SDL_SCANCODE_BACKSPACE -> Keyboard.KEY_BACK;
             case SDL_SCANCODE_TAB -> Keyboard.KEY_TAB;
@@ -342,7 +342,7 @@ public class KeyCodes {
 
     public static int lwjglToSdlKeycode(int lwjglKeyCode) {
         return switch (lwjglKeyCode) {
-            case Keyboard.KEY_NONE -> -1;
+            case Keyboard.KEY_NONE -> SDLK_UNKNOWN;
             case Keyboard.KEY_ESCAPE -> SDLK_ESCAPE;
             case Keyboard.KEY_BACK -> SDLK_BACKSPACE;
             case Keyboard.KEY_TAB -> SDLK_TAB;
@@ -484,7 +484,7 @@ public class KeyCodes {
 
     public static int lwjglToSdlScancode(int lwjglCode) {
         return switch (lwjglCode) {
-            case Keyboard.KEY_UNLABELED -> -1;
+            case Keyboard.KEY_UNLABELED -> SDL_SCANCODE_UNKNOWN;
             case Keyboard.KEY_ESCAPE -> SDL_SCANCODE_ESCAPE;
             case Keyboard.KEY_BACK -> SDL_SCANCODE_BACKSPACE;
             case Keyboard.KEY_TAB -> SDL_SCANCODE_TAB;

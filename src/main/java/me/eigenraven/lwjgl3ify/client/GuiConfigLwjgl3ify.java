@@ -7,6 +7,7 @@ import net.minecraftforge.common.config.ConfigElement;
 import com.google.common.collect.Lists;
 
 import cpw.mods.fml.client.config.GuiConfig;
+import org.lwjglx.opengl.Display;
 import me.eigenraven.lwjgl3ify.core.Config;
 
 @SuppressWarnings("unused")
@@ -42,6 +43,7 @@ public class GuiConfigLwjgl3ify extends GuiConfig {
         if (Config.config != null && Config.config.hasChanged()) {
             Config.config.save();
             Config.reloadConfigObject();
+            Display.lwjgl3ify$updateRawMouseMode(Config.INPUT_RAW_MOUSE);
         }
     }
 }

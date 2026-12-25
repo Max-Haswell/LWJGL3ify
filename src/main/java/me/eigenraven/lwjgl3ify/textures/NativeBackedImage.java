@@ -230,13 +230,17 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
 
                 while (fileChannel.read(byteBuffer) != -1) {
                     if (byteBuffer.remaining() == 0) {
-                        byteBuffer = MemoryUtil.memRealloc(byteBuffer, byteBuffer.capacity() * 2);
+                        int newCap = byteBuffer.capacity() * 2;
+                        if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                            throw new IOException("PNG stream exceeds maximum buffer size");
+                        }
+                        byteBuffer = MemoryUtil.memRealloc(byteBuffer, newCap);
                     }
                 }
             } else {
                 int sizeGuess = 4096;
                 try {
-                    sizeGuess = Math.max(4096, inputStream.available());
+                    sizeGuess = Math.max(4096, Math.min(16 * 1024 * 1024, inputStream.available()));
                 } catch (IOException ignored) {}
 
                 byteBuffer = MemoryUtil.memAlloc(sizeGuess * 2);
@@ -245,7 +249,11 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
                 while (readableByteChannel.read(byteBuffer) != -1) {
                     // If we've filled the buffer, make it twice as large and re-parse
                     if (byteBuffer.remaining() == 0) {
-                        byteBuffer = MemoryUtil.memRealloc(byteBuffer, byteBuffer.capacity() * 2);
+                        int newCap = byteBuffer.capacity() * 2;
+                        if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                            throw new IOException("PNG stream exceeds maximum buffer size");
+                        }
+                        byteBuffer = MemoryUtil.memRealloc(byteBuffer, newCap);
                     }
                 }
             }

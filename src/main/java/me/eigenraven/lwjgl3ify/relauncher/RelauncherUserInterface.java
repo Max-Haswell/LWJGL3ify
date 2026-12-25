@@ -139,7 +139,8 @@ public class RelauncherUserInterface {
                         dialogContent.filesLabel.setText(
                             "Exception happened when downloading required files, check the log for details.\n"
                                 + exception);
-                        throw Throwables.propagate(exception);
+                        progressDialog.dispose();
+                        return;
                     }
                     normallyTerminated.set(true);
                     progressDialog.dispose();
@@ -152,7 +153,7 @@ public class RelauncherUserInterface {
                 @Override
                 public void windowClosed(WindowEvent e) {
                     updater.stop();
-                    if (!normallyTerminated.get()) {
+                    if (!normallyTerminated.get() && dlException.get() == null) {
                         relauncher.runtimeExit(1);
                     }
                 }
@@ -164,6 +165,10 @@ public class RelauncherUserInterface {
             });
 
             progressDialog.setVisible(true);
+            final Throwable exception = dlException.get();
+            if (exception != null) {
+                throw Throwables.propagate(exception);
+            }
         });
     }
 
@@ -279,6 +284,11 @@ public class RelauncherUserInterface {
                 public void windowClosing(WindowEvent e) {
                     saveConfig(contents);
                 }
+            });
+
+            contents.buttonRefreshJavas.addActionListener(al -> {
+                refreshJavaInstalls(contents);
+                saveConfig(contents);
             });
 
             contents.buttonAddJava.addActionListener(al -> {

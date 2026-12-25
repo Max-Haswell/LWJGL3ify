@@ -93,16 +93,24 @@ public abstract class MappedObject {
     }
 
     final void checkAddress(final long address) {
+        if (preventGC == null) {
+            if (address == 0L) {
+                throw new IndexOutOfBoundsException("Null mapped object address");
+            }
+            return;
+        }
         final long base = MemoryUtil.getAddress0(preventGC);
-        final int offset = (int) (address - base);
-        if (address < base || preventGC.capacity() < (offset + getSizeof()))
-            throw new IndexOutOfBoundsException(Integer.toString(offset / getSizeof()));
+        final long offset = address - base;
+        final int sizeof = getSizeof();
+        if (address < base || offset < 0L || (offset + sizeof) > preventGC.capacity()) {
+            throw new IndexOutOfBoundsException(Integer.toString(sizeof > 0 ? (int) (offset / sizeof) : (int) offset));
+        }
     }
 
     final void checkRange(final int bytes) {
         if (bytes < 0) throw new IllegalArgumentException();
 
-        if (preventGC.capacity() < (viewAddress - MemoryUtil.getAddress0(preventGC) + bytes))
+        if (preventGC != null && preventGC.capacity() < (viewAddress - MemoryUtil.getAddress0(preventGC) + bytes))
             throw new BufferOverflowException();
     }
 

@@ -63,10 +63,8 @@ public class Lwjgl3ify {
             return;
         }
         try {
-            final Field clExclusionsF = loader.getClass()
-                .getDeclaredField("classLoaderExceptions");
-            final Field tfExclusionsF = loader.getClass()
-                .getDeclaredField("transformerExceptions");
+            final Field clExclusionsF = LaunchClassLoader.class.getDeclaredField("classLoaderExceptions");
+            final Field tfExclusionsF = LaunchClassLoader.class.getDeclaredField("transformerExceptions");
             Set<String> clExclusions;
             Set<String> tfExclusions;
             try {

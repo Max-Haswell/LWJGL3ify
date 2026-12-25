@@ -89,81 +89,115 @@ public class InputEvents {
         default void onTextEvent(TextEvent event) {}
     }
 
+    private static final KeyboardListener[] EMPTY_LISTENERS = new KeyboardListener[0];
     private static final ArrayList<KeyboardListener> keyboardListeners = new ArrayList<>();
     private static final ArrayList<WeakReference<KeyboardListener>> weakKeyboardListeners = new ArrayList<>();
+    private static volatile KeyboardListener[] listenerSnapshot = EMPTY_LISTENERS;
+    private static volatile WeakReference<KeyboardListener>[] weakListenerSnapshot = new WeakReference[0];
+
+    private static void rebuildSnapshots() {
+        listenerSnapshot = keyboardListeners.toArray(EMPTY_LISTENERS);
+        @SuppressWarnings("unchecked")
+        final WeakReference<KeyboardListener>[] weakArr = weakKeyboardListeners.toArray(new WeakReference[0]);
+        weakListenerSnapshot = weakArr;
+    }
 
     /** Registers the given listener to receive events. */
-    public static void addKeyboardListener(KeyboardListener listener) {
+    public static synchronized void addKeyboardListener(KeyboardListener listener) {
+        if (listener == null) {
+            return;
+        }
         keyboardListeners.add(listener);
+        rebuildSnapshots();
     }
 
     /** Removes the given listener to no longer receive events. */
-    public static void removeKeyboardListener(KeyboardListener listener) {
-        keyboardListeners.remove(listener);
+    public static synchronized void removeKeyboardListener(KeyboardListener listener) {
+        if (keyboardListeners.remove(listener)) {
+            rebuildSnapshots();
+        }
     }
 
     /**
      * Like {@link InputEvents#addKeyboardListener}, but only holds onto a {@link WeakReference} of the given object,
      * and cleans it up automatically once the object is collected.
      */
-    public static void addWeakKeyboardListener(KeyboardListener listener) {
+    public static synchronized void addWeakKeyboardListener(KeyboardListener listener) {
+        if (listener == null) {
+            return;
+        }
         weakKeyboardListeners.add(new WeakReference<>(listener));
+        rebuildSnapshots();
     }
 
     /** Allows for early removal of a weak keyboard listener. */
-    public static void removeWeakKeyboardListener(KeyboardListener listener) {
+    public static synchronized void removeWeakKeyboardListener(KeyboardListener listener) {
         for (int i = 0; i < weakKeyboardListeners.size(); i++) {
             if (weakKeyboardListeners.get(i)
                 .get() == listener) {
                 weakKeyboardListeners.remove(i);
+                rebuildSnapshots();
                 return;
             }
         }
     }
 
+    private static synchronized void pruneDeadWeakListeners() {
+        boolean removed = weakKeyboardListeners.removeIf(ref -> ref.get() == null);
+        if (removed) {
+            rebuildSnapshots();
+        }
+    }
+
     /** Sends a synthetic key event to all the handlers. */
     public static void injectKeyEvent(final KeyEvent ev) {
-        final GuiScreen gui = Minecraft.getMinecraft().currentScreen;
+        final Minecraft mc = Minecraft.getMinecraft();
+        final GuiScreen gui = mc != null ? mc.currentScreen : null;
         if (gui instanceof KeyboardListener kl) {
             kl.onKeyEvent(ev);
         }
-        for (int i = 0; i < keyboardListeners.size(); i++) {
-            final KeyboardListener listener = keyboardListeners.get(i);
-            listener.onKeyEvent(ev);
+        final KeyboardListener[] listeners = listenerSnapshot;
+        for (int i = 0; i < listeners.length; i++) {
+            listeners[i].onKeyEvent(ev);
         }
-        for (int i = 0; i < weakKeyboardListeners.size(); i++) {
-            final WeakReference<KeyboardListener> weak = weakKeyboardListeners.get(i);
-            final KeyboardListener strong = weak.get();
+        final WeakReference<KeyboardListener>[] weakListeners = weakListenerSnapshot;
+        boolean hasDead = false;
+        for (int i = 0; i < weakListeners.length; i++) {
+            final KeyboardListener strong = weakListeners[i].get();
             if (strong == null) {
-                // remove dead reference
-                weakKeyboardListeners.remove(i);
-                i--;
+                hasDead = true;
             } else {
                 strong.onKeyEvent(ev);
             }
+        }
+        if (hasDead) {
+            pruneDeadWeakListeners();
         }
     }
 
     /** Sends a synthetic text event to all the handlers. */
     public static void injectTextEvent(final TextEvent ev) {
-        final GuiScreen gui = Minecraft.getMinecraft().currentScreen;
+        final Minecraft mc = Minecraft.getMinecraft();
+        final GuiScreen gui = mc != null ? mc.currentScreen : null;
         if (gui instanceof KeyboardListener kl) {
             kl.onTextEvent(ev);
         }
-        for (int i = 0; i < keyboardListeners.size(); i++) {
-            final KeyboardListener listener = keyboardListeners.get(i);
-            listener.onTextEvent(ev);
+        final KeyboardListener[] listeners = listenerSnapshot;
+        for (int i = 0; i < listeners.length; i++) {
+            listeners[i].onTextEvent(ev);
         }
-        for (int i = 0; i < weakKeyboardListeners.size(); i++) {
-            final WeakReference<KeyboardListener> weak = weakKeyboardListeners.get(i);
-            final KeyboardListener strong = weak.get();
+        final WeakReference<KeyboardListener>[] weakListeners = weakListenerSnapshot;
+        boolean hasDead = false;
+        for (int i = 0; i < weakListeners.length; i++) {
+            final KeyboardListener strong = weakListeners[i].get();
             if (strong == null) {
-                // remove dead reference
-                weakKeyboardListeners.remove(i);
-                i--;
+                hasDead = true;
             } else {
                 strong.onTextEvent(ev);
             }
+        }
+        if (hasDead) {
+            pruneDeadWeakListeners();
         }
     }
 

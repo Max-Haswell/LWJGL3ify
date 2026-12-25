@@ -111,7 +111,7 @@ public final class ContextAttribs {
                 "Invalid profile mask specified: " + Integer.toBinaryString(profileMask));
 
         if (0xF < contextFlags) throw new IllegalArgumentException(
-            "Invalid context flags specified: " + Integer.toBinaryString(profileMask));
+            "Invalid context flags specified: " + Integer.toBinaryString(contextFlags));
 
         this.majorVersion = majorVersion;
         this.minorVersion = minorVersion;

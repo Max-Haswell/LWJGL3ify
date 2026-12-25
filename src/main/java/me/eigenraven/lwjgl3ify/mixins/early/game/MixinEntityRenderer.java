@@ -23,13 +23,19 @@ public class MixinEntityRenderer {
     @Expression("(float)?.intX")
     @ModifyExpressionValue(method = "updateCameraAndRender", at = @At("MIXINEXTRAS:EXPRESSION"))
     float useFloatingX(float original) {
-        return ((FloatMouseHelper) this.mc.mouseHelper).lwjgl3ify$getFloatDX();
+        if (this.mc != null && this.mc.mouseHelper instanceof FloatMouseHelper) {
+            return ((FloatMouseHelper) this.mc.mouseHelper).lwjgl3ify$getFloatDX();
+        }
+        return original;
     }
 
     @Definition(id = "intY", field = "Lnet/minecraft/util/MouseHelper;deltaY:I")
     @Expression("(float)?.intY")
     @ModifyExpressionValue(method = "updateCameraAndRender", at = @At("MIXINEXTRAS:EXPRESSION"))
     float useFloatingY(float original) {
-        return ((FloatMouseHelper) this.mc.mouseHelper).lwjgl3ify$getFloatDY();
+        if (this.mc != null && this.mc.mouseHelper instanceof FloatMouseHelper) {
+            return ((FloatMouseHelper) this.mc.mouseHelper).lwjgl3ify$getFloatDY();
+        }
+        return original;
     }
 }

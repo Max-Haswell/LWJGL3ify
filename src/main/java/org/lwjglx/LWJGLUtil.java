@@ -331,10 +331,11 @@ public class LWJGLUtil {
             String lwjgl_classloader_path = getPathFromClassLoader("lwjgl", classloader);
             if (lwjgl_classloader_path != null) {
                 log("getPathFromClassLoader: Path found: " + lwjgl_classloader_path);
-                possible_paths.add(
-                    lwjgl_classloader_path.substring(0, lwjgl_classloader_path.lastIndexOf(File.separator))
-                        + File.separator
-                        + platform_lib_name);
+                final int sepIdx = lwjgl_classloader_path.lastIndexOf(File.separator);
+                if (sepIdx >= 0) {
+                    possible_paths.add(
+                        lwjgl_classloader_path.substring(0, sepIdx) + File.separator + platform_lib_name);
+                }
             }
 
             // add Installer path

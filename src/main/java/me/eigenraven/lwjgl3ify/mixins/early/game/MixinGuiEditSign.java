@@ -39,11 +39,17 @@ public class MixinGuiEditSign implements InputEvents.KeyboardListener {
         if (!TextFieldHandler.isTextInputActive() || event == null || event.text == null || event.text.isEmpty()) {
             return;
         }
-        final String toAppend = event.text;
-        if (!toAppend.codePoints()
-            .allMatch(chr -> ChatAllowedCharacters.isAllowedCharacter((char) chr))) {
+        final StringBuilder filtered = new StringBuilder(event.text.length());
+        for (int i = 0; i < event.text.length(); i++) {
+            final char c = event.text.charAt(i);
+            if (ChatAllowedCharacters.isAllowedCharacter(c)) {
+                filtered.append(c);
+            }
+        }
+        if (filtered.length() == 0) {
             return;
         }
+        final String toAppend = filtered.toString();
         if (tileSign == null || tileSign.signText == null || editLine < 0 || editLine >= tileSign.signText.length) {
             return;
         }

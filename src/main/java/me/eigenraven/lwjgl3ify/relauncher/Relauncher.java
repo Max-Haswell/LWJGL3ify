@@ -45,7 +45,7 @@ public class Relauncher {
 
     static final Logger logger = LogManager.getLogger("Lwjgl3ify/Relauncher");
     static final String[] SYSTEM_PROPERTY_PREFIXES = new String[] { "java.", "os.", "path.", "file.", "line.", "user.",
-        "native.", "com.sun.", "sun.", "awt.", };
+        "native.", "com.sun.", "sun.", "awt.", "lwjgl3ify.", };
     static final String[] RECOMMENDED_JAVA_ARGS = Tags.RECOMMENDED_JAVA_ARGS.split("\t");
     final Path osCache;
     final Path mavenDownloadPath;
@@ -375,20 +375,37 @@ public class Relauncher {
 
         cmd.add("com.gtnewhorizons.retrofuturabootstrap.MainStartOnFirstThread");
 
+        final String gameDirStr = Launch.minecraftHome != null ? Launch.minecraftHome.toString()
+            : Paths.get(".")
+                .toAbsolutePath()
+                .normalize()
+                .toString();
+        final String assetsDirStr = Launch.assetsDir != null ? Launch.assetsDir.toString()
+            : (Launch.minecraftHome != null ? Launch.minecraftHome.toPath()
+                .resolve("assets")
+                .toString()
+                : Paths.get("assets")
+                    .toAbsolutePath()
+                    .normalize()
+                    .toString());
+
         cmd.addAll(
             Arrays.asList(
                 "--version",
                 gameVersion,
                 "--gameDir",
-                Launch.minecraftHome.toString(),
+                gameDirStr,
                 "--assetsDir",
-                Launch.assetsDir.toString(),
+                assetsDirStr,
                 "--tweakClass",
                 "cpw.mods.fml.common.launcher.FMLTweaker"));
         cmd.addAll(Arrays.asList(args));
 
         final Path argFile = Files.createTempFile("lwjgl3ify-relaunch-", ".arg");
         try {
+            if (!RelauncherConfig.config.forwardLogs) {
+                cmd.add("-D" + RelauncherConfig.RELAUNCH_ARG_FILE_PROPERTY + "=" + argFile.toAbsolutePath());
+            }
             Files.write(
                 argFile,
                 cmd.stream()
@@ -440,6 +457,7 @@ public class Relauncher {
                 runtimeExit(exitCode);
             } else {
                 // Wait for the "quit" message from the child process
+                boolean gotQuit = false;
                 try (InputStream is = p.getInputStream()) {
                     byte[] buf = new byte[64];
                     int totalRead = 0;
@@ -451,11 +469,30 @@ public class Relauncher {
                         totalRead += n;
                         String chunk = new String(buf, 0, totalRead, StandardCharsets.UTF_8);
                         if (chunk.contains("quit")) {
+                            gotQuit = true;
                             break;
                         }
                     }
                 } catch (IOException e) {
                     // ignored
+                }
+                if (!gotQuit) {
+                    int exitCode = 1;
+                    try {
+                        if (p.waitFor(5, TimeUnit.SECONDS)) {
+                            exitCode = p.exitValue();
+                        } else {
+                            exitCode = 1;
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread()
+                            .interrupt();
+                    }
+                    try {
+                        Files.deleteIfExists(argFile);
+                    } catch (IOException ignored) {}
+                    runtimeExit(exitCode != 0 ? exitCode : 1);
+                    return;
                 }
                 runtimeExit(0);
             }

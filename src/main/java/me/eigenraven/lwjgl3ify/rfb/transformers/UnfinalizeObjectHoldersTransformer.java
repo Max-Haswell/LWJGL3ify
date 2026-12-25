@@ -72,6 +72,7 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
             || isObjectHolder(node.visibleAnnotations);
         int fieldsModified = 0;
 
+        final String wasFinalDesc = Type.getDescriptor(WasFinalObjectHolder.class);
         for (final FieldNode field : node.fields) {
             final boolean isObjectHolder = isClassObjectHolder || isObjectHolder(field.visibleAnnotations);
             final boolean isFinal = (field.access & Opcodes.ACC_FINAL) != 0;
@@ -79,7 +80,16 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
                 if (field.visibleAnnotations == null) {
                     field.visibleAnnotations = new ArrayList<>(1);
                 }
-                field.visibleAnnotations.add(new AnnotationNode(Type.getDescriptor(WasFinalObjectHolder.class)));
+                boolean alreadyAnnotated = false;
+                for (AnnotationNode ann : field.visibleAnnotations) {
+                    if (wasFinalDesc.equals(ann.desc)) {
+                        alreadyAnnotated = true;
+                        break;
+                    }
+                }
+                if (!alreadyAnnotated) {
+                    field.visibleAnnotations.add(new AnnotationNode(wasFinalDesc));
+                }
                 field.access = field.access & (~Opcodes.ACC_FINAL);
                 fieldsModified++;
             }

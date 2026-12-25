@@ -12,9 +12,16 @@ import me.eigenraven.lwjgl3ify.api.GLCapabilitiesOverride;
 public class ContextCapabilities {
 
     public ContextCapabilities() {
-        final Set<String> enabled;
+        GLCapabilities cap = null;
         if (Display.isCreated() && Display.hasGLContext()) {
-            final GLCapabilities cap = GL.getCapabilities();
+            try {
+                cap = GL.getCapabilities();
+            } catch (IllegalStateException ignored) {
+                cap = null;
+            }
+        }
+        final Set<String> enabled;
+        if (cap != null) {
             enabled = new HashSet<>();
             for (Field field : GLCapabilities.class.getFields()) {
                 final String name = field.getName();
@@ -182,7 +189,7 @@ public class ContextCapabilities {
     public boolean GL_ARB_texture_env_combine;
     public boolean GL_ARB_texture_env_crossbar;
     public boolean GL_ARB_texture_env_dot3;
-    public boolean GL_ARB_texture_float;;
+    public boolean GL_ARB_texture_float;
     public boolean GL_ARB_texture_gather;
     public boolean GL_ARB_texture_mirror_clamp_to_edge;
     public boolean GL_ARB_texture_mirrored_repeat;

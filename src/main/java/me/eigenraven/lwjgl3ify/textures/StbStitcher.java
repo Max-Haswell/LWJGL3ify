@@ -20,8 +20,15 @@ public class StbStitcher {
 
     // Returns size
     public static Pair<Integer, Integer> packRects(Stitcher.Holder[] holders) {
+        return packRects(holders, 65536, 65536);
+    }
+
+    // Returns size, respecting the stitcher/GPU maximum atlas dimensions
+    public static Pair<Integer, Integer> packRects(Stitcher.Holder[] holders, int maxAtlasWidth, int maxAtlasHeight) {
+        final int limitW = maxAtlasWidth > 0 ? Math.min(maxAtlasWidth, 65536) : 65536;
+        final int limitH = maxAtlasHeight > 0 ? Math.min(maxAtlasHeight, 65536) : 65536;
         if (holders == null || holders.length == 0) {
-            return Pair.of(16, 16);
+            return Pair.of(Math.min(16, limitW), Math.min(16, limitH));
         }
         ProgressManager.ProgressBar bar = ProgressManager.push("Stitch setup", (holders.length + 99) / 100);
         int holderSize = holders.length;
@@ -34,6 +41,8 @@ public class StbStitcher {
             // While that's happening, sum up the area needed to fit all of the images
             long sqSize = 0L;
             int maxW = 16, maxH = 16;
+            Stitcher.Holder widestHolder = holders[0];
+            Stitcher.Holder tallestHolder = holders[0];
             for (int j = 0; j < holderSize; ++j) {
                 Stitcher.Holder holder = holders[j];
                 if ((j % 100) == 0 && bar.getStep() < bar.getSteps()) {
@@ -50,37 +59,83 @@ public class StbStitcher {
                     .set(j, width, height, 0, 0, false);
 
                 sqSize += (long) width * (long) height;
-                maxW = Math.max(maxW, width);
-                maxH = Math.max(maxH, height);
+                if (width > maxW) {
+                    maxW = width;
+                    widestHolder = holder;
+                }
+                if (height > maxH) {
+                    maxH = height;
+                    tallestHolder = holder;
+                }
+            }
+
+            if (maxW > limitW) {
+                throw new StitcherException(
+                    widestHolder,
+                    String.format(
+                        "Unable to fit: %s, size: %dx%d, atlas: %dx%d, atlasMax: %dx%d - Maybe try a lower resolution resourcepack?",
+                        widestHolder.getAtlasSprite()
+                            .getIconName(),
+                        widestHolder.getAtlasSprite()
+                            .getIconWidth(),
+                        widestHolder.getAtlasSprite()
+                            .getIconHeight(),
+                        limitW,
+                        limitH,
+                        limitW,
+                        limitH));
+            }
+            if (maxH > limitH) {
+                throw new StitcherException(
+                    tallestHolder,
+                    String.format(
+                        "Unable to fit: %s, size: %dx%d, atlas: %dx%d, atlasMax: %dx%d - Maybe try a lower resolution resourcepack?",
+                        tallestHolder.getAtlasSprite()
+                            .getIconName(),
+                        tallestHolder.getAtlasSprite()
+                            .getIconWidth(),
+                        tallestHolder.getAtlasSprite()
+                            .getIconHeight(),
+                        limitW,
+                        limitH,
+                        limitW,
+                        limitH));
             }
 
             maxW = MathHelper.roundUpToPowerOfTwo(maxW);
             maxH = MathHelper.roundUpToPowerOfTwo(maxH);
             long sideEst = (long) Math.ceil(Math.sqrt((double) sqSize));
             int guessedSqSide = MathHelper.roundUpToPowerOfTwo((int) Math.min(65536L, Math.max(16L, sideEst)));
-            int atlasWidth = Math.max(guessedSqSide, maxW * 2);
-            int atlasHeight = Math.max(guessedSqSide, maxH * 2);
+            int atlasWidth = Math.max(maxW, Math.min(Math.max(guessedSqSide, maxW * 2), limitW));
+            int atlasHeight = Math.max(maxH, Math.min(Math.max(guessedSqSide, maxH * 2), limitH));
 
             // Internal node structure needed for STB
             boolean doubleX = true;
-            for (int retries = 0; retries < 10; retries++) {
-                if (atlasWidth <= 0 || atlasHeight <= 0 || atlasWidth > 65536 || atlasHeight > 65536) {
-                    break;
-                }
+            while (true) {
                 try (STBRPNode.Buffer nodes = STBRPNode.malloc(atlasWidth + 32)) {
                     // Initialize the rect packer
                     STBRectPack.stbrp_init_target(ctx, atlasWidth, atlasHeight, nodes);
 
                     // Perform rectangle packing
                     if (STBRectPack.stbrp_pack_rects(ctx, rectBuf) == 0) {
-                        // Not everything was packed
-                        if (doubleX) {
-                            atlasWidth *= 2;
-                        } else {
-                            atlasHeight *= 2;
+                        // Not everything was packed; grow within GPU/Stitcher limits
+                        if (doubleX && atlasWidth < limitW) {
+                            atlasWidth = (int) Math.min((long) limitW, Math.max((long) atlasWidth + 1L, (long) atlasWidth * 2L));
+                            doubleX = false;
+                            continue;
+                        } else if (atlasHeight < limitH) {
+                            atlasHeight = (int) Math.min((long) limitH, Math.max((long) atlasHeight + 1L, (long) atlasHeight * 2L));
+                            doubleX = true;
+                            continue;
+                        } else if (atlasWidth < limitW) {
+                            atlasWidth = (int) Math.min((long) limitW, Math.max((long) atlasWidth + 1L, (long) atlasWidth * 2L));
+                            continue;
+                        } else if (atlasWidth < limitW || atlasHeight < limitH) {
+                            atlasWidth = limitW;
+                            atlasHeight = limitH;
+                            continue;
                         }
-                        doubleX = !doubleX;
-                        continue;
+                        break;
                     }
 
                     for (STBRPRect rect : rectBuf) {
@@ -90,8 +145,18 @@ public class StbStitcher {
                         if (!rect.was_packed()) {
                             throw new StitcherException(
                                 holder,
-                                "Could not fit " + holder.getAtlasSprite()
-                                    .getIconName() + " into " + atlasWidth + "x" + atlasHeight + " atlas!");
+                                String.format(
+                                    "Unable to fit: %s, size: %dx%d, atlas: %dx%d, atlasMax: %dx%d - Maybe try a lower resolution resourcepack?",
+                                    holder.getAtlasSprite()
+                                        .getIconName(),
+                                    holder.getAtlasSprite()
+                                        .getIconWidth(),
+                                    holder.getAtlasSprite()
+                                        .getIconHeight(),
+                                    atlasWidth,
+                                    atlasHeight,
+                                    limitW,
+                                    limitH));
                         }
 
                         // Initialize the sprite now with the position and size that we've calculated so far
@@ -113,8 +178,27 @@ public class StbStitcher {
                     return Pair.of(atlasWidth, atlasHeight);
                 }
             }
-            throw new IllegalStateException(
-                "Could not fit all sprites into an atlas of size " + atlasWidth + "x" + atlasHeight);
+            Stitcher.Holder failedHolder = holders[0];
+            for (STBRPRect rect : rectBuf) {
+                if (!rect.was_packed()) {
+                    failedHolder = holders[rect.id()];
+                    break;
+                }
+            }
+            throw new StitcherException(
+                failedHolder,
+                String.format(
+                    "Unable to fit: %s, size: %dx%d, atlas: %dx%d, atlasMax: %dx%d - Maybe try a lower resolution resourcepack?",
+                    failedHolder.getAtlasSprite()
+                        .getIconName(),
+                    failedHolder.getAtlasSprite()
+                        .getIconWidth(),
+                    failedHolder.getAtlasSprite()
+                        .getIconHeight(),
+                    atlasWidth,
+                    atlasHeight,
+                    limitW,
+                    limitH));
         } finally {
             if (!popped) {
                 ProgressManager.pop(bar);

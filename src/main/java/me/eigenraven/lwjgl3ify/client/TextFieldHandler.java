@@ -25,9 +25,9 @@ import me.eigenraven.lwjgl3ify.core.Config;
 /** @see me.eigenraven.lwjgl3ify.mixins.early.game.MixinGuiTextField */
 public final class TextFieldHandler {
 
-    private static int textInputDepth = 0;
+    private static volatile int textInputDepth = 0;
     private static final WeakReference<GuiTextField> NULL_TEXT_FIELD = new WeakReference<>(null);
-    private static WeakReference<GuiTextField> focusedTextInput = NULL_TEXT_FIELD;
+    private static volatile WeakReference<GuiTextField> focusedTextInput = NULL_TEXT_FIELD;
     public static final StringBuilder textBuffer = new StringBuilder(8);
     private static final int[] lastTextInputArea = new int[5];
     private static boolean textInputAreaSent = false;
@@ -90,13 +90,15 @@ public final class TextFieldHandler {
         }
     }
 
-    public static synchronized String consumeTextBuffer() {
-        if (textBuffer.length() == 0) {
-            return "";
+    public static String consumeTextBuffer() {
+        synchronized (textBuffer) {
+            if (textBuffer.length() == 0) {
+                return "";
+            }
+            String result = textBuffer.toString();
+            textBuffer.setLength(0);
+            return result;
         }
-        String result = textBuffer.toString();
-        textBuffer.setLength(0);
-        return result;
     }
 
     public static void setFocusedTextField(GuiTextField textField) {
@@ -125,6 +127,9 @@ public final class TextFieldHandler {
             return;
         }
         final Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.fontRenderer == null) {
+            return;
+        }
         final int scale = new ScaledResolution(mc, mc.displayWidth, mc.displayHeight).getScaleFactor();
         final boolean background = textField.getEnableBackgroundDrawing();
         final int textX = background ? textField.xPosition + 4 : textField.xPosition;
@@ -171,10 +176,12 @@ public final class TextFieldHandler {
         if (textInputDepth <= 0 || textField == null || event == null || event.text == null || event.text.isEmpty()) {
             return;
         }
-        if (event.text.codePoints()
-            .allMatch(chr -> ChatAllowedCharacters.isAllowedCharacter((char) chr))) {
-            synchronized (textBuffer) {
-                textBuffer.append(event.text);
+        synchronized (textBuffer) {
+            for (int i = 0; i < event.text.length(); i++) {
+                final char c = event.text.charAt(i);
+                if (ChatAllowedCharacters.isAllowedCharacter(c)) {
+                    textBuffer.append(c);
+                }
             }
         }
     }

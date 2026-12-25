@@ -83,6 +83,7 @@ public final class ALCcontext {
         attribList.put(ALC10.ALC_SYNC);
         attribList.put(contextSynchronized);
         attribList.put(0); // terminating int
+        attribList.flip();
 
         return attribList;
     }

@@ -23,13 +23,11 @@ public class TransformHelper {
             return classBytes;
         }
         if (classLoaderExceptionsField == null) {
-            classLoaderExceptionsField = loader.getClass()
-                .getDeclaredField("classLoaderExceptions");
+            classLoaderExceptionsField = LaunchClassLoader.class.getDeclaredField("classLoaderExceptions");
             classLoaderExceptionsField.setAccessible(true);
         }
         if (xformerExceptionsField == null) {
-            xformerExceptionsField = loader.getClass()
-                .getDeclaredField("transformerExceptions");
+            xformerExceptionsField = LaunchClassLoader.class.getDeclaredField("transformerExceptions");
             xformerExceptionsField.setAccessible(true);
         }
         Set<String> loaderExceptions = (Set<String>) classLoaderExceptionsField.get(loader);

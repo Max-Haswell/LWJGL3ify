@@ -19,6 +19,7 @@ import static org.lwjgl.sdl.SDLMouse.*;
 import static org.lwjgl.sdl.SDLPixels.*;
 import static org.lwjgl.sdl.SDLSurface.*;
 
+import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 
 import net.minecraft.util.MathHelper;
@@ -94,6 +95,7 @@ public class Cursor {
                 Sys.checkSdl(SDL_LockSurface(surface));
                 try {
                     final IntBuffer targetInts = surface.pixels()
+                        .order(ByteOrder.nativeOrder())
                         .asIntBuffer();
                     final int rowStrideInts = surface.pitch() / 4;
                     final int srcBase = srcCopy.position();

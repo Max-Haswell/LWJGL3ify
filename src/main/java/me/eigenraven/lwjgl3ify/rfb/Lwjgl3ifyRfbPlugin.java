@@ -5,6 +5,8 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -32,6 +34,13 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
 
     @Override
     public void onConstruction(@NotNull PluginContext ctx) {
+        final String pendingArgFile = System.getProperty("lwjgl3ify.relaunchArgFile");
+        if (pendingArgFile != null && !pendingArgFile.isEmpty()) {
+            System.clearProperty("lwjgl3ify.relaunchArgFile");
+            try {
+                Files.deleteIfExists(Paths.get(pendingArgFile));
+            } catch (Throwable ignored) {}
+        }
         Launch.classLoader.addClassLoaderExclusion("me.eigenraven.lwjgl3ify.rfb.EarlyConfig");
         Launch.blackboard.put("lwjgl3ify:rfb-booted", Boolean.TRUE);
         Launch.blackboard.put("lwjgl3ify:major-version", 3);

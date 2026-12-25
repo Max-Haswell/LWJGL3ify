@@ -1,7 +1,7 @@
 package me.eigenraven.lwjgl3ify.relauncher;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -80,6 +80,11 @@ public final class JvmLocator {
             }
         }
 
+        String userHome = System.getProperty("user.home");
+        if (userHome != null && !userHome.isEmpty()) {
+            searchDirs(out, Paths.get(userHome, ".jdks").toString());
+        }
+
         Collections.sort(out);
         return Lists.newArrayList(Sets.newLinkedHashSet(out));
     }
@@ -108,12 +113,24 @@ public final class JvmLocator {
             final Path simpleChild = BIN_JAVA_RESOLVER.apply(path);
             if (Files.isRegularFile(simpleChild)) {
                 out.add(simpleChild);
+            } else if (!IS_UNIXY) {
+                final Path fallback = path.resolve("bin")
+                    .resolve("java.exe");
+                if (Files.isRegularFile(fallback)) {
+                    out.add(fallback);
+                }
             }
             try (final Stream<Path> children = Files.list(path)) {
                 children.forEach(child -> {
                     final Path binJava = BIN_JAVA_RESOLVER.apply(child);
                     if (Files.isRegularFile(binJava)) {
                         out.add(binJava);
+                    } else if (!IS_UNIXY) {
+                        final Path fallback = child.resolve("bin")
+                            .resolve("java.exe");
+                        if (Files.isRegularFile(fallback)) {
+                            out.add(fallback);
+                        }
                     }
                 });
             } catch (IOException e) {
@@ -191,9 +208,16 @@ public final class JvmLocator {
                 continue;
             }
             try {
-                final Path binJava = BIN_JAVA_RESOLVER.apply(Paths.get(javaHome));
+                final Path homePath = Paths.get(javaHome);
+                final Path binJava = BIN_JAVA_RESOLVER.apply(homePath);
                 if (Files.isRegularFile(binJava)) {
                     out.add(binJava);
+                } else {
+                    final Path fallback = homePath.resolve("bin")
+                        .resolve("java.exe");
+                    if (Files.isRegularFile(fallback)) {
+                        out.add(fallback);
+                    }
                 }
             } catch (InvalidPathException ignored) {}
         }
@@ -260,15 +284,28 @@ public final class JvmLocator {
 
     private static String getProcessOutput(String... cmd) {
         try {
-            final ProcessBuilder pb = new ProcessBuilder(cmd).redirectOutput(ProcessBuilder.Redirect.PIPE)
-                .redirectError(ProcessBuilder.Redirect.PIPE);
+            final ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
             pb.environment()
                 .remove("JAVA_VERSION");
             final Process p = pb.start();
+            final String jnuEncoding = System.getProperty("sun.jnu.encoding");
+            final Charset charset;
+            try {
+                charset = jnuEncoding != null ? Charset.forName(jnuEncoding) : Charset.defaultCharset();
+            } catch (Exception e) {
+                return readProcessWithCharset(p, Charset.defaultCharset());
+            }
+            return readProcessWithCharset(p, charset);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static String readProcessWithCharset(Process p, Charset charset) {
+        try {
             String stdout;
-            try (java.io.InputStream is = p.getInputStream(); java.io.InputStream es = p.getErrorStream()) {
-                stdout = IOUtils.toString(is, StandardCharsets.UTF_8) + "\n"
-                    + IOUtils.toString(es, StandardCharsets.UTF_8);
+            try (java.io.InputStream is = p.getInputStream()) {
+                stdout = IOUtils.toString(is, charset);
             }
             final int ec = p.waitFor();
             if (ec != 0) {

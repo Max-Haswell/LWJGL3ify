@@ -48,13 +48,17 @@ public final class ContextGL implements Context {
     }
 
     public void releaseCurrent() {
-        Display.glContextMutex.lock();
-        try {
-            GL.setCapabilities(null);
-            SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
-        } finally {
-            Display.glContextMutex.unlock();
-        }
+        MainThreadExec.runOnMainThread(() -> {
+            Display.glContextMutex.lock();
+            try {
+                GL.setCapabilities(null);
+                if (sdlWindow != NULL) {
+                    SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
+                }
+            } finally {
+                Display.glContextMutex.unlock();
+            }
+        });
     }
 
     public synchronized void releaseDrawable() {}
@@ -66,17 +70,19 @@ public final class ContextGL implements Context {
     }
 
     public synchronized void makeCurrent() {
-        Display.glContextMutex.lock();
-        try {
-            Sys.checkSdl(SDLVideo.SDL_GL_MakeCurrent(sdlWindow, sdlContext));
-            if (glCaps == null) {
-                glCaps = GL.createCapabilities();
-            } else {
-                GL.setCapabilities(glCaps);
+        MainThreadExec.runOnMainThread(() -> {
+            Display.glContextMutex.lock();
+            try {
+                Sys.checkSdl(SDLVideo.SDL_GL_MakeCurrent(sdlWindow, sdlContext));
+                if (glCaps == null) {
+                    glCaps = GL.createCapabilities();
+                } else {
+                    GL.setCapabilities(glCaps);
+                }
+            } finally {
+                Display.glContextMutex.unlock();
             }
-        } finally {
-            Display.glContextMutex.unlock();
-        }
+        });
     }
 
     public synchronized boolean isCurrent() {
@@ -92,24 +98,36 @@ public final class ContextGL implements Context {
     }
 
     public synchronized void destroy() {
-        Display.glContextMutex.lock();
-        try {
-            if (sdlContext != NULL && SDLVideo.SDL_GL_GetCurrentContext() == sdlContext) {
-                GL.setCapabilities(null);
-                SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
-            }
-            glCaps = null;
-        } finally {
-            Display.glContextMutex.unlock();
-        }
-        if (shared && sdlWindow != NULL) {
-            MainThreadExec.runOnMainThread(() -> {
-                if (sdlContext != NULL) {
-                    SDLVideo.SDL_GL_DestroyContext(sdlContext);
-                    sdlContext = NULL;
+        MainThreadExec.runOnMainThread(() -> {
+            Display.glContextMutex.lock();
+            try {
+                if (sdlContext != NULL && SDLVideo.SDL_GL_GetCurrentContext() == sdlContext) {
+                    GL.setCapabilities(null);
+                    SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
                 }
-                SDLVideo.SDL_DestroyWindow(sdlWindow);
-                sdlWindow = NULL;
+                glCaps = null;
+            } finally {
+                Display.glContextMutex.unlock();
+            }
+        });
+        final boolean ownsContext = sdlContext != NULL && (shared || sdlContext != Display.sdlMainGlContext);
+        final boolean ownsWindow = shared && sdlWindow != NULL && sdlWindow != Display.sdlWindow;
+        if (ownsContext || ownsWindow) {
+            final long ctxToDestroy = ownsContext ? sdlContext : NULL;
+            final long winToDestroy = ownsWindow ? sdlWindow : NULL;
+            MainThreadExec.runOnMainThread(() -> {
+                if (ctxToDestroy != NULL) {
+                    SDLVideo.SDL_GL_DestroyContext(ctxToDestroy);
+                    if (sdlContext == ctxToDestroy) {
+                        sdlContext = NULL;
+                    }
+                }
+                if (winToDestroy != NULL) {
+                    SDLVideo.SDL_DestroyWindow(winToDestroy);
+                    if (sdlWindow == winToDestroy) {
+                        sdlWindow = NULL;
+                    }
+                }
             });
         }
     }

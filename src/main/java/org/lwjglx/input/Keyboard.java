@@ -259,14 +259,16 @@ public class Keyboard {
     }
 
     private static void enqueueEventSafe(KeyEvent event) {
-        while (!eventQueue.offer(event)) {
-            if (eventQueue.size() <= 1) {
-                break;
+        synchronized (eventQueue) {
+            while (!eventQueue.offer(event)) {
+                if (eventQueue.size() <= 1) {
+                    break;
+                }
+                // Drop oldest queued event so key releases and new input are never lost
+                eventQueue.poll();
             }
-            // Drop oldest queued event so key releases and new input are never lost
-            eventQueue.poll();
+            eventQueue.offer(event);
         }
-        eventQueue.offer(event);
     }
 
     public static void addRawKeyEvent(KeyEvent event) {
@@ -347,12 +349,16 @@ public class Keyboard {
     }
 
     public static int getNumKeyboardEvents() {
-        return eventQueue.size();
+        synchronized (eventQueue) {
+            return Math.max(0, eventQueue.size() - 1);
+        }
     }
 
     private static KeyEvent peekCurrentEvent() {
-        final KeyEvent ev = eventQueue.peek();
-        return ev != null ? ev : EMPTY_KEY_EVENT;
+        synchronized (eventQueue) {
+            final KeyEvent ev = eventQueue.peek();
+            return ev != null ? ev : EMPTY_KEY_EVENT;
+        }
     }
 
     public static boolean isRepeatEvent() {
@@ -360,11 +366,13 @@ public class Keyboard {
     }
 
     public static boolean next() {
-        boolean next = eventQueue.size() > 1;
-        if (next) {
-            eventQueue.poll();
+        synchronized (eventQueue) {
+            boolean next = eventQueue.size() > 1;
+            if (next) {
+                eventQueue.poll();
+            }
+            return next;
         }
-        return next;
     }
 
     public static int getEventKey() {
@@ -408,12 +416,13 @@ public class Keyboard {
             return "Key " + key;
         }
 
-        int sdlKey = SDL_GetKeyFromScancode(sdlScan, (short) 0, true);
+        final int sdlKey = MainThreadExec.runOnMainThread(() -> SDL_GetKeyFromScancode(sdlScan, (short) 0, true));
         if (sdlKey == SDLKeycode.SDLK_UNKNOWN) {
             return "Key " + key;
         }
 
-        String name = Objects.firstNonNull(MainThreadExec.runOnMainThread(() -> SDL_GetKeyName(sdlKey)), "UNKNOWN")
+        String name = Objects
+            .firstNonNull(MainThreadExec.runOnMainThread(() -> SDL_GetKeyName(sdlKey)), "UNKNOWN")
             .toUpperCase(Locale.ROOT);
 
         synchronized (Keyboard.class) {

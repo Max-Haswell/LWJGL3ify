@@ -170,9 +170,21 @@ public class RelauncherConfig {
         }
     }
 
+    public static final String RELAUNCH_ARG_FILE_PROPERTY = "lwjgl3ify.relaunchArgFile";
     public static ConfigObject config = new ConfigObject();
     private static final Gson gson = new GsonBuilder().setPrettyPrinting()
         .create();
+
+    public static void deletePendingRelaunchArgFile() {
+        final String argFilePath = System.getProperty(RELAUNCH_ARG_FILE_PROPERTY);
+        if (argFilePath == null || argFilePath.isEmpty()) {
+            return;
+        }
+        System.clearProperty(RELAUNCH_ARG_FILE_PROPERTY);
+        try {
+            Files.deleteIfExists(Paths.get(argFilePath));
+        } catch (IOException | RuntimeException ignored) {}
+    }
 
     private static void sanitize(ConfigObject cfg) {
         if (cfg == null) {
@@ -207,6 +219,7 @@ public class RelauncherConfig {
     }
 
     public static synchronized void load() {
+        deletePendingRelaunchArgFile();
         final Path gamePath = (Launch.minecraftHome == null) ? Paths.get(".") : Launch.minecraftHome.toPath();
         final Path earlyConfigPath = gamePath.resolve("config")
             .resolve("lwjgl3ify-relauncher.json");

@@ -108,9 +108,11 @@ final class CacheLineSize {
             .order(ByteOrder.nativeOrder());
 
         // Align to page and, consequently, to cache line. Otherwise results will be inconsistent.
-        if (MemoryUtil.getAddress(buffer) % PAGE_SIZE != 0) {
+        final long addr = MemoryUtil.getAddress(buffer);
+        final long rem = addr % PAGE_SIZE;
+        if (rem != 0L) {
             // Round up to page boundary
-            buffer.position(PAGE_SIZE - (int) (MemoryUtil.getAddress(buffer) & (PAGE_SIZE - 1)));
+            buffer.position((int) (PAGE_SIZE - rem));
         }
 
         return buffer.asIntBuffer();

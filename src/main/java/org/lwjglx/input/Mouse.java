@@ -254,37 +254,47 @@ public class Mouse {
     }
 
     public static void setGrabbed(boolean grab) {
-        if (grabbed == grab) {
+        if (grabbed == grab || !Display.isCreated()) {
+            return;
+        }
+        final long window = Display.getWindow();
+        if (window == 0L) {
             return;
         }
         MainThreadExec.runOnMainThread(() -> {
             try (final MemoryStack ms = MemoryStack.stackPush()) {
+                if (!Display.isCreated() || Display.getWindow() == 0L) {
+                    return;
+                }
                 final IntBuffer w = ms.ints(0);
                 final IntBuffer h = ms.ints(0);
-                SDLVideo.SDL_GetWindowSize(Display.getWindow(), w, h);
+                SDLVideo.SDL_GetWindowSize(window, w, h);
                 if (!grab) {
-                    SDL_WarpMouseInWindow(Display.getWindow(), w.get(0) / 2.0f, h.get(0) / 2.0f);
+                    SDL_WarpMouseInWindow(window, w.get(0) / 2.0f, h.get(0) / 2.0f);
                 }
-                SDL_SetWindowRelativeMouseMode(Display.getWindow(), grab);
+                SDL_SetWindowRelativeMouseMode(window, grab);
                 if (!grab) {
-                    SDL_WarpMouseInWindow(Display.getWindow(), w.get(0) / 2.0f, h.get(0) / 2.0f);
-                } else if (MainThreadExec.IS_MACOS) {
-                    // On macOS, grabbing the mouse again after switching away from the game can make
-                    // the first mouse movement include movement caused by SDL recentering the cursor,
-                    // producing an incorrect delta. SDL2 fixed the same issue by ignoring the first
-                    // mouse motion event after enabling relative mouse mode, which was never ported to SDL3:
-                    // https://github.com/libsdl-org/SDL/issues/7918
-                    ignoreNextDelta = 1;
+                    SDL_WarpMouseInWindow(window, w.get(0) / 2.0f, h.get(0) / 2.0f);
                 }
-                dx = 0;
-                dy = 0;
-                dxAccum = 0;
-                dyAccum = 0;
-                dxFloat = 0;
-                dyFloat = 0;
+                synchronized (MOUSE_LOCK) {
+                    if (grab && MainThreadExec.IS_MACOS) {
+                        // On macOS, grabbing the mouse again after switching away from the game can make
+                        // the first mouse movement include movement caused by SDL recentering the cursor,
+                        // producing an incorrect delta. SDL2 fixed the same issue by ignoring the first
+                        // mouse motion event after enabling relative mouse mode, which was never ported to SDL3:
+                        // https://github.com/libsdl-org/SDL/issues/7918
+                        ignoreNextDelta = 1;
+                    }
+                    dx = 0;
+                    dy = 0;
+                    dxAccum = 0;
+                    dyAccum = 0;
+                    dxFloat = 0;
+                    dyFloat = 0;
+                    grabbed = grab;
+                }
             }
         });
-        grabbed = grab;
     }
 
     public static boolean isGrabbed() {
@@ -437,10 +447,15 @@ public class Mouse {
         }
 
         if (cursor == null) {
-            if (systemCursor == 0) {
-                systemCursor = Sys.checkSdl(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT));
-            }
-            MainThreadExec.runOnMainThread(() -> SDL_SetCursor(systemCursor));
+            MainThreadExec.runOnMainThread(() -> {
+                if (!Display.isCreated() || Display.getWindow() == 0L) {
+                    return;
+                }
+                if (systemCursor == 0) {
+                    systemCursor = Sys.checkSdl(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT));
+                }
+                SDL_SetCursor(systemCursor);
+            });
         } else {
             cursor.sdlSet();
         }

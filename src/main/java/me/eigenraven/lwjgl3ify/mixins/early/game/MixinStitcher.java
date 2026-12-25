@@ -30,6 +30,14 @@ public abstract class MixinStitcher {
     @Shadow
     private int currentHeight;
 
+    @Shadow
+    @Final
+    private int maxWidth;
+
+    @Shadow
+    @Final
+    private int maxHeight;
+
     /**
      * @author SuperCoder79
      * @reason Use improved STB stitcher instead of the vanilla implementation, for performance
@@ -40,7 +48,7 @@ public abstract class MixinStitcher {
             .toArray(new Stitcher.Holder[this.setStitchHolders.size()]);
         Arrays.sort(aholder);
 
-        Pair<Integer, Integer> size = StbStitcher.packRects(aholder);
+        Pair<Integer, Integer> size = StbStitcher.packRects(aholder, this.maxWidth, this.maxHeight);
         this.currentWidth = size.getLeft();
         this.currentHeight = size.getRight();
     }
