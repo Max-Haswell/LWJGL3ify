@@ -9,8 +9,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,24 +39,30 @@ public final class JvmLocator {
 
     private JvmLocator() {}
 
+    /** Fast path: returns only valid existing java binaries from the cached list without scanning the OS or registry. */
+    public static List<Path> filterCachedJavaInstalls(List<String> cache) {
+        if (cache == null || cache.length == 0) {
+            return Collections.emptyList();
+        }
+        final Set<Path> out = new LinkedHashSet<>();
+        for (final String cacheEntry : cache) {
+            if (cacheEntry == null || cacheEntry.trim()
+                .isEmpty()) {
+                continue;
+            }
+            try {
+                final Path p = Paths.get(cacheEntry.trim());
+                if (Files.isRegularFile(p)) {
+                    out.add(p);
+                }
+            } catch (InvalidPathException ignored) {}
+        }
+        return new ArrayList<>(out);
+    }
+
     /** @return List of paths to executable java(w.exe) binaries */
     public static List<Path> detectJavaInstalls(List<String> cache) {
-        final ArrayList<Path> out = new ArrayList<>();
-
-        if (cache != null) {
-            for (final String cacheEntry : cache) {
-                if (cacheEntry == null || cacheEntry.trim()
-                    .isEmpty()) {
-                    continue;
-                }
-                try {
-                    final Path p = Paths.get(cacheEntry.trim());
-                    if (Files.isRegularFile(p)) {
-                        out.add(p);
-                    }
-                } catch (InvalidPathException ignored) {}
-            }
-        }
+        final ArrayList<Path> out = new ArrayList<>(filterCachedJavaInstalls(cache));
 
         // Check JAVA_HOME environment variable (#250)
         try {
@@ -279,35 +292,49 @@ public final class JvmLocator {
     private static final String[] WINDOWS_REG_ROOTS = new String[] { "HKEY_LOCAL_MACHINE\\", "HKEY_CURRENT_USER\\" };
 
     private static void searchWindowsRegistry(List<Path> out) {
-        final List<String> javaHomes = new ArrayList<>();
+        final List<Callable<List<String>>> tasks = new ArrayList<>();
         for (String regRoot : WINDOWS_REG_ROOTS) {
             // OpenJDK candidates
-            Stream.of(
-                "SOFTWARE\\AdoptOpenJDK\\JDK",
-                "SOFTWARE\\AdoptOpenJDK\\JRE",
-                "SOFTWARE\\Eclipse Adoptium\\JDK",
-                "SOFTWARE\\Eclipse Adoptium\\JRE",
-                "SOFTWARE\\Eclipse Foundation\\JDK",
-                "SOFTWARE\\Eclipse Foundation\\JRE")
-                .forEach(p -> javaHomes.addAll(scanRegistryJvms(regRoot + p, "\\hotspot\\MSI", "Path")));
-            Stream.of(
-                "SOFTWARE\\Microsoft\\JDK",
-                "SOFTWARE\\BellSoft\\Liberica JDK",
-                "SOFTWARE\\BellSoft\\Liberica JRE",
-                "SOFTWARE\\Azul Systems\\Zulu",
-                "SOFTWARE\\Amazon Corretto\\JDK",
-                "SOFTWARE\\IBM\\Semeru",
-                "SOFTWARE\\GraalVM")
-                .forEach(p -> javaHomes.addAll(scanRegistryJvms(regRoot + p, "", "Path")));
+            for (String p : new String[] { "SOFTWARE\\AdoptOpenJDK\\JDK", "SOFTWARE\\AdoptOpenJDK\\JRE",
+                "SOFTWARE\\Eclipse Adoptium\\JDK", "SOFTWARE\\Eclipse Adoptium\\JRE",
+                "SOFTWARE\\Eclipse Foundation\\JDK", "SOFTWARE\\Eclipse Foundation\\JRE" }) {
+                final String keyPath = regRoot + p;
+                tasks.add(() -> scanRegistryJvms(keyPath, "\\hotspot\\MSI", "Path"));
+            }
+            for (String p : new String[] { "SOFTWARE\\Microsoft\\JDK", "SOFTWARE\\BellSoft\\Liberica JDK",
+                "SOFTWARE\\BellSoft\\Liberica JRE", "SOFTWARE\\Azul Systems\\Zulu",
+                "SOFTWARE\\Amazon Corretto\\JDK", "SOFTWARE\\IBM\\Semeru", "SOFTWARE\\GraalVM" }) {
+                final String keyPath = regRoot + p;
+                tasks.add(() -> scanRegistryJvms(keyPath, "", "Path"));
+            }
             // Other JDKs
-            Stream
-                .of(
-                    "SOFTWARE\\JavaSoft\\JDK",
-                    "SOFTWARE\\JavaSoft\\Java Development Kit",
-                    "SOFTWARE\\JavaSoft\\Java Runtime Environment",
-                    "SOFTWARE\\Wow6432Node\\JavaSoft\\Java Development Kit",
-                    "SOFTWARE\\Wow6432Node\\JavaSoft\\Java Runtime Environment")
-                .forEach(p -> javaHomes.addAll(scanRegistryJvms(regRoot + p, "", "JavaHome")));
+            for (String p : new String[] { "SOFTWARE\\JavaSoft\\JDK", "SOFTWARE\\JavaSoft\\Java Development Kit",
+                "SOFTWARE\\JavaSoft\\Java Runtime Environment", "SOFTWARE\\Wow6432Node\\JavaSoft\\Java Development Kit",
+                "SOFTWARE\\Wow6432Node\\JavaSoft\\Java Runtime Environment" }) {
+                final String keyPath = regRoot + p;
+                tasks.add(() -> scanRegistryJvms(keyPath, "", "JavaHome"));
+            }
+        }
+
+        final List<String> javaHomes = new ArrayList<>();
+        final int threads = Math.min(4, tasks.size());
+        final ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
+            final Thread t = new Thread(r, "Lwjgl3ify-RegistryScan");
+            t.setDaemon(true);
+            return t;
+        });
+        try {
+            final List<Future<List<String>>> futures = pool.invokeAll(tasks);
+            for (final Future<List<String>> f : futures) {
+                try {
+                    javaHomes.addAll(f.get());
+                } catch (ExecutionException ignored) {}
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                .interrupt();
+        } finally {
+            pool.shutdownNow();
         }
         for (final String javaHome : javaHomes) {
             if (javaHome == null || javaHome.trim()

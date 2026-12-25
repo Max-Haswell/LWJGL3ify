@@ -232,18 +232,26 @@ public class RelauncherConfig {
             .resolve("lwjgl3ify-relauncher.json");
 
         ConfigObject loaded = null;
+        boolean existed = false;
+        String originalContents = null;
         if (Files.exists(earlyConfigPath)) {
+            existed = true;
             try {
-                final String configContents = new String(Files.readAllBytes(earlyConfigPath), StandardCharsets.UTF_8);
-                loaded = gson.fromJson(configContents, ConfigObject.class);
+                originalContents = new String(Files.readAllBytes(earlyConfigPath), StandardCharsets.UTF_8);
+                loaded = gson.fromJson(originalContents, ConfigObject.class);
             } catch (IOException | JsonParseException e) {
                 Relauncher.logger.warn("Failed to load {}, using default relauncher config", earlyConfigPath, e);
                 loaded = null;
+                originalContents = null;
             }
         }
 
         sanitize(loaded);
-        save();
+        // Avoid rewriting lwjgl3ify-relauncher.json on every startup when nothing changed
+        final String serialized = gson.toJson(config);
+        if (!existed || originalContents == null || !originalContents.equals(serialized)) {
+            save();
+        }
     }
 
     public static synchronized void save() {

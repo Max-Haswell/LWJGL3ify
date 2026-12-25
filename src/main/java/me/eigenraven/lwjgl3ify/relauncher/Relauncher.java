@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;
 import java.lang.management.RuntimeMXBean;
+import java.net.JarURLConnection;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.Charset;
@@ -17,12 +18,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -154,38 +158,129 @@ public class Relauncher {
         return osCache.resolve("maven");
     }
 
+    private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("[0-9a-f]{64}");
+
+    private static String computeForgePatchesFastStamp() {
+        try {
+            final URL resUrl = Relauncher.class.getResource("forgePatches.zip");
+            if (resUrl != null && "jar".equalsIgnoreCase(resUrl.getProtocol())) {
+                final JarURLConnection conn = (JarURLConnection) resUrl.openConnection();
+                conn.setUseCaches(false);
+                final URL jarFileUrl = conn.getJarFileURL();
+                long jarLen = -1L;
+                long jarMtime = -1L;
+                if (jarFileUrl != null && "file".equalsIgnoreCase(jarFileUrl.getProtocol())) {
+                    final Path jarPath = Paths.get(jarFileUrl.toURI());
+                    final BasicFileAttributes attrs = Files.readAttributes(jarPath, BasicFileAttributes.class);
+                    jarLen = attrs.size();
+                    jarMtime = attrs.lastModifiedTime()
+                        .toMillis();
+                }
+                final long entrySize = conn.getJarEntry() != null ? conn.getJarEntry()
+                    .getSize() : -1L;
+                final long entryTime = conn.getJarEntry() != null ? conn.getJarEntry()
+                    .getTime() : -1L;
+                if (jarLen > 0L && entrySize > 0L) {
+                    return jarFileUrl.toString() + "|" + jarLen + "|" + jarMtime + "|" + entrySize + "|" + entryTime;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void writeForgePatchesStamp(Path jarsDir, String fastStamp, String digest) {
+        if (fastStamp == null || digest == null) {
+            return;
+        }
+        final Path stampFile = jarsDir.resolve("forgePatches-stamp.properties");
+        final Path tmpStamp = jarsDir.resolve("forgePatches-stamp-" + System.nanoTime() + ".tmp");
+        try {
+            final Properties props = new Properties();
+            props.setProperty("stamp", fastStamp);
+            props.setProperty("digest", digest);
+            try (java.io.OutputStream out = Files.newOutputStream(tmpStamp)) {
+                props.store(out, "lwjgl3ify forgePatches fast extraction cache");
+            }
+            try {
+                Files.move(tmpStamp, stampFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmpStamp, stampFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {
+            try {
+                Files.deleteIfExists(tmpStamp);
+            } catch (IOException ignoredDelete) {}
+        }
+    }
+
     public List<String> createClasspath() {
         final List<String> classpath = new ArrayList<>();
         try {
-            // Extract RFB&libraries jar
-            final byte[] forgePatchesData;
-            try (InputStream fpStream = Objects.requireNonNull(
-                Relauncher.class.getResourceAsStream("forgePatches.zip"),
-                "missing bundled forgePatches jar")) {
-                forgePatchesData = IOUtils.toByteArray(fpStream);
-            }
-            final String forgePatchesDigest = DigestUtils.sha256Hex(forgePatchesData);
             final Path mavenParent = mavenDownloadPath.getParent();
             final Path jarsDir = (mavenParent != null ? mavenParent : mavenDownloadPath).resolve("jars");
             Files.createDirectories(jarsDir);
-            final Path jarFile = jarsDir.resolve("forgePatches-" + forgePatchesDigest + ".jar");
-            if (!Files.exists(jarFile)) {
-                logger.info("Extracting bundled early classpath libraries to {}", jarFile);
-                final Path tmpJar = jarsDir.resolve("forgePatches-" + forgePatchesDigest + "-" + System.nanoTime() + ".tmp");
-                try {
-                    Files.write(tmpJar, forgePatchesData, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-                    try {
-                        Files.move(tmpJar, jarFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                    } catch (AtomicMoveNotSupportedException e) {
-                        Files.move(tmpJar, jarFile, StandardCopyOption.REPLACE_EXISTING);
-                    }
-                } finally {
-                    try {
-                        Files.deleteIfExists(tmpJar);
+
+            // Fast path: skip reading & SHA-256 hashing ~20 MB of forgePatches.zip when source JAR stamp & cached JAR match
+            final String fastStamp = computeForgePatchesFastStamp();
+            Path jarFile = null;
+            if (fastStamp != null) {
+                final Path stampFile = jarsDir.resolve("forgePatches-stamp.properties");
+                if (Files.isRegularFile(stampFile)) {
+                    try (InputStream in = Files.newInputStream(stampFile)) {
+                        final Properties props = new Properties();
+                        props.load(in);
+                        final String cachedStamp = props.getProperty("stamp");
+                        final String cachedDigest = props.getProperty("digest");
+                        if (fastStamp.equals(cachedStamp) && cachedDigest != null
+                            && SHA256_HEX_PATTERN.matcher(cachedDigest)
+                                .matches()) {
+                            final Path candidate = jarsDir.resolve("forgePatches-" + cachedDigest + ".jar");
+                            if (Files.isRegularFile(candidate) && Files.size(candidate) > 0L) {
+                                jarFile = candidate;
+                                logger.info(
+                                    "Using previously extracted bundled early classpath libraries from {}",
+                                    jarFile);
+                            }
+                        }
                     } catch (IOException ignored) {}
                 }
-            } else {
-                logger.info("Using previously extracted bundled early classpath libraries from {}", jarFile);
+            }
+
+            if (jarFile == null) {
+                // Extract RFB&libraries jar
+                final byte[] forgePatchesData;
+                try (InputStream fpStream = Objects.requireNonNull(
+                    Relauncher.class.getResourceAsStream("forgePatches.zip"),
+                    "missing bundled forgePatches jar")) {
+                    forgePatchesData = IOUtils.toByteArray(fpStream);
+                }
+                final String forgePatchesDigest = DigestUtils.sha256Hex(forgePatchesData);
+                jarFile = jarsDir.resolve("forgePatches-" + forgePatchesDigest + ".jar");
+                if (!Files.exists(jarFile)) {
+                    logger.info("Extracting bundled early classpath libraries to {}", jarFile);
+                    final Path tmpJar = jarsDir
+                        .resolve("forgePatches-" + forgePatchesDigest + "-" + System.nanoTime() + ".tmp");
+                    try {
+                        Files.write(
+                            tmpJar,
+                            forgePatchesData,
+                            StandardOpenOption.CREATE,
+                            StandardOpenOption.TRUNCATE_EXISTING,
+                            StandardOpenOption.WRITE);
+                        try {
+                            Files.move(tmpJar, jarFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                        } catch (AtomicMoveNotSupportedException e) {
+                            Files.move(tmpJar, jarFile, StandardCopyOption.REPLACE_EXISTING);
+                        }
+                    } finally {
+                        try {
+                            Files.deleteIfExists(tmpJar);
+                        } catch (IOException ignored) {}
+                    }
+                } else {
+                    logger.info("Using previously extracted bundled early classpath libraries from {}", jarFile);
+                }
+                writeForgePatchesStamp(jarsDir, fastStamp, forgePatchesDigest);
             }
             classpath.add(jarFile.toString());
             this.forgePatchesJarPath = jarFile;
@@ -279,8 +374,81 @@ public class Relauncher {
         return probePath;
     }
 
+    private static final Map<String, String> PROBE_OUTPUT_CACHE = new ConcurrentHashMap<>();
+
+    private static Path tryRealPath(String pathStr) {
+        if (pathStr == null || pathStr.isEmpty()) {
+            return null;
+        }
+        try {
+            return Paths.get(pathStr)
+                .toRealPath();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String currentJvmVersionOutputIfSame(String probePath) {
+        final String runningVersion = System.getProperty("java.version");
+        if (runningVersion == null || runningVersion.isEmpty()) {
+            return null;
+        }
+        final Path targetReal = tryRealPath(probePath);
+        if (targetReal == null) {
+            return null;
+        }
+        try {
+            final Path cmdReal = ProcessHandle.current()
+                .info()
+                .command()
+                .map(Relauncher::tryRealPath)
+                .orElse(null);
+            if (targetReal.equals(cmdReal)) {
+                return "java version \"" + runningVersion + "\"\n";
+            }
+            final String javaHome = System.getProperty("java.home");
+            if (javaHome != null && !javaHome.isEmpty()) {
+                final Path binDir = Paths.get(javaHome, "bin");
+                final Path javaExe = tryRealPath(binDir.resolve(SystemUtils.IS_OS_WINDOWS ? "java.exe" : "java").toString());
+                if (targetReal.equals(javaExe)) {
+                    return "java version \"" + runningVersion + "\"\n";
+                }
+                if (SystemUtils.IS_OS_WINDOWS) {
+                    final Path javawExe = tryRealPath(binDir.resolve("javaw.exe").toString());
+                    if (targetReal.equals(javawExe)) {
+                        return "java version \"" + runningVersion + "\"\n";
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String probeCacheKey(String probePath) {
+        try {
+            final Path p = Paths.get(probePath);
+            if (Files.isRegularFile(p)) {
+                final BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class);
+                return probePath + "|" + attrs.size() + "|" + attrs.lastModifiedTime()
+                    .toMillis();
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     static String probeJavaVersionOutput(String javaPath) {
         final String probePath = normalizeJavaProbeBinary(javaPath);
+        final String selfOutput = currentJvmVersionOutputIfSame(probePath);
+        if (selfOutput != null) {
+            return selfOutput;
+        }
+        final String cacheKey = probeCacheKey(probePath);
+        if (cacheKey != null) {
+            final String cached = PROBE_OUTPUT_CACHE.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+        }
         try {
             Process p = new ProcessBuilder(probePath, "-version")
                 .redirectErrorStream(true)
@@ -303,7 +471,11 @@ public class Relauncher {
                 p.destroyForcibly();
                 return "";
             }
-            return baos.toString(StandardCharsets.UTF_8.name());
+            final String output = baos.toString(StandardCharsets.UTF_8.name());
+            if (cacheKey != null && !output.isEmpty()) {
+                PROBE_OUTPUT_CACHE.put(cacheKey, output);
+            }
+            return output;
         } catch (Throwable t) {
             return "";
         }

@@ -292,9 +292,11 @@ public class RelauncherUserInterface {
             contents.optHideOnFutureLaunches.setEnabled(false);
             contents.optHideOnFutureLaunches.setVisible(false);
 
-            refreshJavaInstalls(contents);
+            // Instant population from already-cached valid paths (<1ms) so the dialog opens immediately without
+            // blocking the Swing EDT on Windows registry / disk scans; full scan runs asynchronously in background.
+            populateCachedJavaInstalls(contents);
             updateSelectedJavaVersionLabel(contents);
-            saveConfig(contents);
+            refreshJavaInstallsAsync(contents, false);
 
             settingsDialog.addWindowListener(new WindowAdapter() {
 
@@ -305,9 +307,7 @@ public class RelauncherUserInterface {
             });
 
             contents.buttonRefreshJavas.addActionListener(al -> {
-                refreshJavaInstalls(contents);
-                updateSelectedJavaVersionLabel(contents);
-                saveConfig(contents);
+                refreshJavaInstallsAsync(contents, true);
             });
 
             contents.buttonAddJava.addActionListener(al -> {
@@ -344,7 +344,7 @@ public class RelauncherUserInterface {
                         .getModel();
                     model.addElement(path);
                     model.setSelectedItem(path);
-                    refreshJavaInstalls(contents);
+                    refreshJavaInstallsAsync(contents, false);
                     updateSelectedJavaVersionLabel(contents);
                 }
             });
@@ -426,14 +426,17 @@ public class RelauncherUserInterface {
         probeThread.start();
     }
 
-    private static void refreshJavaInstalls(SettingsDialog contents) {
+    private static void populateCachedJavaInstalls(SettingsDialog contents) {
         final DefaultComboBoxModel<String> model = (DefaultComboBoxModel<String>) contents.comboJavaExecutable
             .getModel();
         final String oldSelection = Objects.toString(model.getSelectedItem(), null);
-        final List<Path> validInstalls = JvmLocator.detectJavaInstalls(comboToList(model));
+        final List<Path> cachedValid = JvmLocator.filterCachedJavaInstalls(comboToList(model));
+        if (cachedValid.isEmpty()) {
+            return;
+        }
         model.removeAllElements();
         boolean matched = false;
-        for (final Path p : validInstalls) {
+        for (final Path p : cachedValid) {
             final String pString = p.toString();
             model.addElement(pString);
             if (oldSelection != null && pString.equals(oldSelection)) {
@@ -444,6 +447,54 @@ public class RelauncherUserInterface {
         if (!matched && model.getSize() > 0) {
             model.setSelectedItem(model.getElementAt(0));
         }
+    }
+
+    private static void refreshJavaInstallsAsync(SettingsDialog contents, boolean saveAfter) {
+        final DefaultComboBoxModel<String> model = (DefaultComboBoxModel<String>) contents.comboJavaExecutable
+            .getModel();
+        final List<String> currentList = comboToList(model);
+        final String initialSelection = Objects.toString(model.getSelectedItem(), null);
+        contents.buttonRefreshJavas.setEnabled(false);
+        final Thread scanThread = new Thread(() -> {
+            final List<Path> validInstalls = JvmLocator.detectJavaInstalls(currentList);
+            SwingUtilities.invokeLater(() -> {
+                try {
+                    if (!contents.rootPanel.isDisplayable()) {
+                        return;
+                    }
+                    final DefaultComboBoxModel<String> liveModel = (DefaultComboBoxModel<String>) contents.comboJavaExecutable
+                        .getModel();
+                    final String liveSelection = Objects.toString(liveModel.getSelectedItem(), null);
+                    liveModel.removeAllElements();
+                    boolean matched = false;
+                    for (final Path p : validInstalls) {
+                        final String pString = p.toString();
+                        liveModel.addElement(pString);
+                        if (liveSelection != null && pString.equals(liveSelection)) {
+                            liveModel.setSelectedItem(pString);
+                            matched = true;
+                        }
+                    }
+                    if (!matched && liveSelection != null && !liveSelection.isEmpty()
+                        && !Objects.equals(liveSelection, initialSelection)
+                        && new File(liveSelection).isFile()) {
+                        liveModel.addElement(liveSelection);
+                        liveModel.setSelectedItem(liveSelection);
+                        matched = true;
+                    }
+                    if (!matched && liveModel.getSize() > 0) {
+                        liveModel.setSelectedItem(liveModel.getElementAt(0));
+                    }
+                    if (saveAfter) {
+                        updateSelectedJavaVersionLabel(contents);
+                    }
+                } finally {
+                    contents.buttonRefreshJavas.setEnabled(true);
+                }
+            });
+        }, "Lwjgl3ify JVM scan");
+        scanThread.setDaemon(true);
+        scanThread.start();
     }
 
     private static <T> List<T> comboToList(ComboBoxModel<T> model) {
