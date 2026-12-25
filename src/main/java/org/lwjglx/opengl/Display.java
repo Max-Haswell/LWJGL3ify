@@ -350,10 +350,6 @@ public class Display {
 
             updateWindowSizeFromSdl(false);
 
-            if (glCtxEnabled) {
-                SDL_GL_SetSwapInterval(1);
-            }
-
             displayCreated = true;
 
             lwjgl3ify$updateRawMouseMode(Config.INPUT_RAW_MOUSE);
@@ -369,10 +365,19 @@ public class Display {
         });
 
         if (glCtxEnabled) {
-            MainThreadExec.runOnMainThread(() -> Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext)));
-            GL.create(SDLVideo::SDL_GL_GetProcAddress);
-            drawable = new DrawableGL();
-            drawable.makeCurrent();
+            glContextMutex.lock();
+            try {
+                if (sdlWindow == NULL || sdlMainGlContext == NULL) {
+                    throw new IllegalStateException("SDL window or OpenGL context was not created");
+                }
+                Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext));
+                GL.create(SDLVideo::SDL_GL_GetProcAddress);
+                drawable = new DrawableGL();
+                drawable.makeCurrent();
+                SDL_GL_SetSwapInterval(1);
+            } finally {
+                glContextMutex.unlock();
+            }
             // Work around SDL 3.4.0 sRGB context bugs (will be fixed in SDL 3.4.2)
             if (GL.getCapabilities().GL_ARB_framebuffer_sRGB) {
                 GL11C.glDisable(ARBFramebufferSRGB.GL_FRAMEBUFFER_SRGB);
@@ -882,16 +887,12 @@ public class Display {
 
     public static void releaseContext() {
         if (!hasGLContext || sdlWindow == NULL) return;
-        MainThreadExec.runOnMainThread(() -> {
-            glContextMutex.lock();
-            try {
-                if (sdlWindow != NULL) {
-                    SDL_GL_MakeCurrent(sdlWindow, NULL);
-                }
-            } finally {
-                glContextMutex.unlock();
-            }
-        });
+        glContextMutex.lock();
+        try {
+            SDL_GL_MakeCurrent(sdlWindow, NULL);
+        } finally {
+            glContextMutex.unlock();
+        }
     }
 
     public static boolean isCurrent() {
@@ -901,16 +902,12 @@ public class Display {
 
     public static void makeCurrent() {
         if (!hasGLContext || sdlWindow == NULL || sdlMainGlContext == NULL) return;
-        MainThreadExec.runOnMainThread(() -> {
-            glContextMutex.lock();
-            try {
-                if (sdlWindow != NULL && sdlMainGlContext != NULL) {
-                    SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext);
-                }
-            } finally {
-                glContextMutex.unlock();
-            }
-        });
+        glContextMutex.lock();
+        try {
+            SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext);
+        } finally {
+            glContextMutex.unlock();
+        }
     }
 
     public static java.lang.String getAdapter() {
@@ -944,11 +941,7 @@ public class Display {
 
     public static void setSwapInterval(int value) {
         if (!hasGLContext || sdlWindow == NULL) return;
-        MainThreadExec.runOnMainThread(() -> {
-            if (sdlWindow != NULL) {
-                SDL_GL_SetSwapInterval(value);
-            }
-        });
+        SDL_GL_SetSwapInterval(value);
     }
 
     public static void setDisplayConfiguration(float gamma, float brightness, float contrast) {

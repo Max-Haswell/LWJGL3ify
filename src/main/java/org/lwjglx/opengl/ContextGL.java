@@ -48,17 +48,15 @@ public final class ContextGL implements Context {
     }
 
     public void releaseCurrent() {
-        MainThreadExec.runOnMainThread(() -> {
-            Display.glContextMutex.lock();
-            try {
-                GL.setCapabilities(null);
-                if (sdlWindow != NULL) {
-                    SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
-                }
-            } finally {
-                Display.glContextMutex.unlock();
+        Display.glContextMutex.lock();
+        try {
+            GL.setCapabilities(null);
+            if (sdlWindow != NULL) {
+                SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
             }
-        });
+        } finally {
+            Display.glContextMutex.unlock();
+        }
     }
 
     public synchronized void releaseDrawable() {}
@@ -70,19 +68,19 @@ public final class ContextGL implements Context {
     }
 
     public synchronized void makeCurrent() {
-        MainThreadExec.runOnMainThread(() -> {
-            Display.glContextMutex.lock();
-            try {
+        Display.glContextMutex.lock();
+        try {
+            if (sdlWindow != NULL && sdlContext != NULL) {
                 Sys.checkSdl(SDLVideo.SDL_GL_MakeCurrent(sdlWindow, sdlContext));
-                if (glCaps == null) {
-                    glCaps = GL.createCapabilities();
-                } else {
-                    GL.setCapabilities(glCaps);
-                }
-            } finally {
-                Display.glContextMutex.unlock();
             }
-        });
+            if (glCaps == null) {
+                glCaps = GL.createCapabilities();
+            } else {
+                GL.setCapabilities(glCaps);
+            }
+        } finally {
+            Display.glContextMutex.unlock();
+        }
     }
 
     public synchronized boolean isCurrent() {
@@ -98,18 +96,16 @@ public final class ContextGL implements Context {
     }
 
     public synchronized void destroy() {
-        MainThreadExec.runOnMainThread(() -> {
-            Display.glContextMutex.lock();
-            try {
-                if (sdlContext != NULL && SDLVideo.SDL_GL_GetCurrentContext() == sdlContext) {
-                    GL.setCapabilities(null);
-                    SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
-                }
-                glCaps = null;
-            } finally {
-                Display.glContextMutex.unlock();
+        Display.glContextMutex.lock();
+        try {
+            if (sdlContext != NULL && SDLVideo.SDL_GL_GetCurrentContext() == sdlContext) {
+                GL.setCapabilities(null);
+                SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
             }
-        });
+            glCaps = null;
+        } finally {
+            Display.glContextMutex.unlock();
+        }
         final boolean ownsContext = sdlContext != NULL && (shared || sdlContext != Display.sdlMainGlContext);
         final boolean ownsWindow = shared && sdlWindow != NULL && sdlWindow != Display.sdlWindow;
         if (ownsContext || ownsWindow) {
