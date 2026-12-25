@@ -1,8 +1,17 @@
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 
 // Remove dead OvermindDL1 Forge mirror added by GTNHGradle (times out and breaks dependency resolution)
-repositories.removeIf { repo ->
-    repo is MavenArtifactRepository && repo.url.toString().contains("gregtech.overminddl1.com")
+def stripDeadOvermindRepo = {
+    repositories.removeIf { repo ->
+        repo instanceof MavenArtifactRepository && repo.url.toString().contains("gregtech.overminddl1.com")
+    }
+}
+stripDeadOvermindRepo()
+afterEvaluate {
+    stripDeadOvermindRepo()
+}
+gradle.projectsEvaluated {
+    stripDeadOvermindRepo()
 }
 
 repositories {
