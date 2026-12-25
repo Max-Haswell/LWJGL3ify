@@ -23,8 +23,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.LineNumberReader;
+import java.util.Arrays;
 import java.util.HashMap;
-import java.util.StringTokenizer;
 
 /**
  * <p>
@@ -48,7 +48,7 @@ public class XPMFile {
 
     private static final int CHARACTERS_PER_PIXEL = 3;
 
-    private static int[] format = new int[4];
+    private int[] format = new int[4];
 
     /*
      * Private constructor, use load(String filename)
@@ -63,7 +63,9 @@ public class XPMFile {
      * @throws IOException If any IO exceptions occurs while reading file
      */
     public static XPMFile load(String file) throws IOException {
-        return load(new FileInputStream(new File(file)));
+        try (FileInputStream fis = new FileInputStream(new File(file))) {
+            return load(fis);
+        }
     }
 
     /**
@@ -105,20 +107,94 @@ public class XPMFile {
     private void readImage(InputStream is) {
         try {
             LineNumberReader reader = new LineNumberReader(new InputStreamReader(is));
-            HashMap<String, Integer> colors = new HashMap<>();
-
             format = parseFormat(nextLineOfInterest(reader));
+            final int width = format[WIDTH];
+            final int height = format[HEIGHT];
+            final int numColors = format[NUMBER_OF_COLORS];
+            final int cpp = format[CHARACTERS_PER_PIXEL];
 
-            // setup color mapping
-            for (int i = 0; i < format[NUMBER_OF_COLORS]; i++) {
-                Object[] colorDefinition = parseColor(nextLineOfInterest(reader));
-                colors.put((String) colorDefinition[0], (Integer) colorDefinition[1]);
-            }
-
-            // read actual image (convert to RGBA)
-            bytes = new byte[format[WIDTH] * format[HEIGHT] * 4];
-            for (int i = 0; i < format[HEIGHT]; i++) {
-                parseImageLine(nextLineOfInterest(reader), format, colors, i);
+            if (cpp == 1) {
+                final int[] singleColors = new int[128];
+                Arrays.fill(singleColors, -1);
+                HashMap<String, Integer> fallbackColors = null;
+                for (int i = 0; i < numColors; i++) {
+                    final String colorLine = nextLineOfInterest(reader);
+                    final int rgb = parseColorRgb(colorLine, 1);
+                    final char k = colorLine.charAt(0);
+                    if (k < 128) {
+                        singleColors[k] = rgb;
+                    } else {
+                        if (fallbackColors == null) {
+                            fallbackColors = new HashMap<>();
+                        }
+                        fallbackColors.put(colorLine.substring(0, 1), rgb);
+                    }
+                }
+                bytes = new byte[width * height * 4];
+                for (int y = 0; y < height; y++) {
+                    parseImageLineSingle(nextLineOfInterest(reader), width, singleColors, fallbackColors, y);
+                }
+            } else if (cpp == 2) {
+                final int[] doubleColors = new int[128 * 128];
+                Arrays.fill(doubleColors, -1);
+                HashMap<String, Integer> fallbackColors = null;
+                for (int i = 0; i < numColors; i++) {
+                    final String colorLine = nextLineOfInterest(reader);
+                    final int rgb = parseColorRgb(colorLine, 2);
+                    final char k0 = colorLine.charAt(0);
+                    final char k1 = colorLine.charAt(1);
+                    if (((k0 | k1) & ~0x7F) == 0) {
+                        doubleColors[(k0 << 7) | k1] = rgb;
+                    } else {
+                        if (fallbackColors == null) {
+                            fallbackColors = new HashMap<>();
+                        }
+                        fallbackColors.put(colorLine.substring(0, 2), rgb);
+                    }
+                }
+                bytes = new byte[width * height * 4];
+                for (int y = 0; y < height; y++) {
+                    parseImageLineDouble(nextLineOfInterest(reader), width, doubleColors, fallbackColors, y);
+                }
+            } else if (cpp == 3 || cpp == 4) {
+                final HashMap<Integer, Integer> packedColors = new HashMap<>(Math.max(16, (numColors * 4) / 3 + 1));
+                HashMap<String, Integer> fallbackColors = null;
+                for (int i = 0; i < numColors; i++) {
+                    final String colorLine = nextLineOfInterest(reader);
+                    final int rgb = parseColorRgb(colorLine, cpp);
+                    int packed = 0;
+                    boolean ascii = true;
+                    for (int k = 0; k < cpp; k++) {
+                        final char ch = colorLine.charAt(k);
+                        if (ch >= 128) {
+                            ascii = false;
+                            break;
+                        }
+                        packed = (packed << 8) | ch;
+                    }
+                    if (ascii) {
+                        packedColors.put(packed, rgb);
+                    } else {
+                        if (fallbackColors == null) {
+                            fallbackColors = new HashMap<>();
+                        }
+                        fallbackColors.put(colorLine.substring(0, cpp), rgb);
+                    }
+                }
+                bytes = new byte[width * height * 4];
+                for (int y = 0; y < height; y++) {
+                    parseImageLinePacked(nextLineOfInterest(reader), width, cpp, packedColors, fallbackColors, y);
+                }
+            } else {
+                final HashMap<String, Integer> colors = new HashMap<>(Math.max(16, (numColors * 4) / 3 + 1));
+                for (int i = 0; i < numColors; i++) {
+                    final String colorLine = nextLineOfInterest(reader);
+                    colors.put(colorLine.substring(0, cpp), parseColorRgb(colorLine, cpp));
+                }
+                bytes = new byte[width * height * 4];
+                for (int y = 0; y < height; y++) {
+                    parseImageLineFallback(nextLineOfInterest(reader), width, cpp, colors, y);
+                }
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -137,6 +213,9 @@ public class XPMFile {
         String ret;
         do {
             ret = reader.readLine();
+            if (ret == null) {
+                throw new IOException("Unexpected end of XPM input");
+            }
         } while (!ret.startsWith("\""));
         // lacks sanity check
         return ret.substring(1, ret.lastIndexOf('\"'));
@@ -145,71 +224,124 @@ public class XPMFile {
     /**
      * Parses the format of the xpm file given a format string
      *
-     * @param format String to parse
+     * @param line String to parse
      * @return Array specifying width, height, colors, characters per pixel
      */
-    private static int[] parseFormat(String format) {
+    private static int[] parseFormat(String line) {
         // format should look like this:
         // 16 16 122 2
-
-        // tokenize it
-        StringTokenizer st = new StringTokenizer(format);
-
-        return new int[] { Integer.parseInt(st.nextToken()), /* width */
-            Integer.parseInt(st.nextToken()), /* height */
-            Integer.parseInt(st.nextToken()), /* colors */
-            Integer.parseInt(st.nextToken()) /* chars per pixel */
-        };
+        final int[] out = new int[4];
+        final int len = line.length();
+        int pos = 0;
+        for (int idx = 0; idx < 4; idx++) {
+            while (pos < len && line.charAt(pos) <= ' ') {
+                pos++;
+            }
+            int val = 0;
+            while (pos < len) {
+                final char c = line.charAt(pos);
+                if (c <= ' ') {
+                    break;
+                }
+                val = val * 10 + (c - '0');
+                pos++;
+            }
+            out[idx] = val;
+        }
+        return out;
     }
 
     /**
-     * Given a line defining a color/pixel, parses this into an array containing a key and a color
-     *
-     * @param line Line to parse
-     * @return Array containing a key (String) and a color (Integer)
+     * Parses the RGB hex color from an XPM color definition line without substring allocation.
      */
-    private static Object[] parseColor(String line) {
+    private static int parseColorRgb(String line, int cpp) {
         // line should look like this:
         // # c #0A0A0A
-
-        // NOTE: will break if the color is something like "black" or "gray50"
-        // etc (instead of #rrggbb).
-
-        String key = line.substring(0, format[CHARACTERS_PER_PIXEL]);
-        // since we always assume color as type we dont need to read it
-        // String type = line.substring(format[CHARACTERS_PER_PIXEL] + 1,
-        // format[CHARACTERS_PER_PIXEL] + 2);
-        String color = line.substring(format[CHARACTERS_PER_PIXEL] + 4);
-
         // we always assume type is color, and supplied as #<r><g><b>
-        return new Object[] { key, Integer.parseInt(color, 16) };
+        final int start = cpp + 4;
+        int end = line.length();
+        while (end > start && line.charAt(end - 1) <= ' ') {
+            end--;
+        }
+        return Integer.parseInt(line, start, end, 16);
     }
 
-    /**
-     * Parses an Image line into its byte values
-     *
-     * @param line   Line of chars to parse
-     * @param format Format to expext it in
-     * @param colors Colors to lookup
-     * @param index  current index into lines, we've reached
-     */
-    private void parseImageLine(String line, int[] format, HashMap<String, Integer> colors, int index) {
-        // offset for next line
-        int offset = index * 4 * format[WIDTH];
+    private void parseImageLineSingle(String line, int width, int[] singleColors, HashMap<String, Integer> fallbackColors, int index) {
+        int offset = index * 4 * width;
+        final byte[] out = this.bytes;
+        for (int i = 0; i < width; i++) {
+            final char c = line.charAt(i);
+            final int color;
+            if (c < 128) {
+                color = singleColors[c];
+            } else {
+                color = fallbackColors.get(line.substring(i, i + 1));
+            }
+            final int o = offset + (i << 2);
+            out[o] = (byte) ((color & 0x00ff0000) >> 16);
+            out[o + 1] = (byte) ((color & 0x0000ff00) >> 8);
+            out[o + 2] = (byte) (color & 0x000000ff);
+            out[o + 3] = (byte) 0xff;
+        }
+    }
 
-        // read <format[CHARACTERS_PER_PIXEL]> characters <format[WIDTH]> times,
-        // each iteration equals one pixel
-        for (int i = 0; i < format[WIDTH]; i++) {
-            String key = line.substring(
-                i * format[CHARACTERS_PER_PIXEL],
-                (i * format[CHARACTERS_PER_PIXEL] + format[CHARACTERS_PER_PIXEL]));
-            int color = colors.get(key);
-            bytes[offset + (i * 4)] = (byte) ((color & 0x00ff0000) >> 16);
-            bytes[offset + ((i * 4) + 1)] = (byte) ((color & 0x0000ff00) >> 8);
-            bytes[offset + ((i * 4) + 2)] = (byte) ((color & 0x000000ff) >> 0); // looks
-            // better
-            // :)
-            bytes[offset + ((i * 4) + 3)] = (byte) 0xff; // always 0xff alpha
+    private void parseImageLineDouble(String line, int width, int[] doubleColors, HashMap<String, Integer> fallbackColors, int index) {
+        int offset = index * 4 * width;
+        final byte[] out = this.bytes;
+        for (int i = 0; i < width; i++) {
+            final int p = i << 1;
+            final char c0 = line.charAt(p);
+            final char c1 = line.charAt(p + 1);
+            final int color;
+            if (((c0 | c1) & ~0x7F) == 0) {
+                color = doubleColors[(c0 << 7) | c1];
+            } else {
+                color = fallbackColors.get(line.substring(p, p + 2));
+            }
+            final int o = offset + (i << 2);
+            out[o] = (byte) ((color & 0x00ff0000) >> 16);
+            out[o + 1] = (byte) ((color & 0x0000ff00) >> 8);
+            out[o + 2] = (byte) (color & 0x000000ff);
+            out[o + 3] = (byte) 0xff;
+        }
+    }
+
+    private void parseImageLinePacked(String line, int width, int cpp, HashMap<Integer, Integer> packedColors,
+        HashMap<String, Integer> fallbackColors, int index) {
+        int offset = index * 4 * width;
+        final byte[] out = this.bytes;
+        for (int i = 0; i < width; i++) {
+            final int start = i * cpp;
+            int packed = 0;
+            boolean ascii = true;
+            for (int k = 0; k < cpp; k++) {
+                final char ch = line.charAt(start + k);
+                if (ch >= 128) {
+                    ascii = false;
+                    break;
+                }
+                packed = (packed << 8) | ch;
+            }
+            final int color = ascii ? packedColors.get(packed) : fallbackColors.get(line.substring(start, start + cpp));
+            final int o = offset + (i << 2);
+            out[o] = (byte) ((color & 0x00ff0000) >> 16);
+            out[o + 1] = (byte) ((color & 0x0000ff00) >> 8);
+            out[o + 2] = (byte) (color & 0x000000ff);
+            out[o + 3] = (byte) 0xff;
+        }
+    }
+
+    private void parseImageLineFallback(String line, int width, int cpp, HashMap<String, Integer> colors, int index) {
+        int offset = index * 4 * width;
+        final byte[] out = this.bytes;
+        for (int i = 0; i < width; i++) {
+            final int start = i * cpp;
+            final int color = colors.get(line.substring(start, start + cpp));
+            final int o = offset + (i << 2);
+            out[o] = (byte) ((color & 0x00ff0000) >> 16);
+            out[o + 1] = (byte) ((color & 0x0000ff00) >> 8);
+            out[o + 2] = (byte) (color & 0x000000ff);
+            out[o + 3] = (byte) 0xff;
         }
     }
 

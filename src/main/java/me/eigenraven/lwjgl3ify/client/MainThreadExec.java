@@ -28,6 +28,7 @@ public class MainThreadExec {
     public static final boolean IS_MACOS = Platform.get() == Platform.MACOSX;
     private static final ExecutorService executor = MainStartOnFirstThread.instance();
     private static final Thread mainThread;
+    private static volatile ClassLoader mainThreadClassLoader;
 
     static class CallableWithClassLoader<Ret> implements Callable<Ret> {
 
@@ -45,30 +46,37 @@ public class MainThreadExec {
             final Thread current = Thread.currentThread();
             final ClassLoader savedLoader = current.getContextClassLoader();
             if (savedLoader == loader) {
+                mainThreadClassLoader = savedLoader;
                 return inner.call();
             }
             current.setContextClassLoader(loader);
+            mainThreadClassLoader = loader;
             try {
                 return inner.call();
             } finally {
                 current.setContextClassLoader(savedLoader);
+                mainThreadClassLoader = savedLoader;
             }
         }
     }
 
     static {
         final AtomicReference<Thread> mainThreadStorage = new AtomicReference<>();
+        final AtomicReference<ClassLoader> mainClStorage = new AtomicReference<>();
         // Lambdas cause a deadlock on the class initializer monitor here
         // noinspection Convert2Lambda
         futureGet(executor.submit(new CallableWithClassLoader<>(new Callable<>() {
 
             @Override
             public Object call() {
-                mainThreadStorage.set(Thread.currentThread());
+                final Thread current = Thread.currentThread();
+                mainThreadStorage.set(current);
+                mainClStorage.set(current.getContextClassLoader());
                 return null;
             }
         })));
         mainThread = Objects.requireNonNull(mainThreadStorage.get());
+        mainThreadClassLoader = mainClStorage.get();
     }
 
     public static void ensureInitialised() {}
@@ -112,7 +120,15 @@ public class MainThreadExec {
     public static void runOnMainThread(Runnable r) {
         Objects.requireNonNull(r);
         if (isMainThread()) {
+            final ClassLoader cl = Thread.currentThread()
+                .getContextClassLoader();
+            if (cl != mainThreadClassLoader) {
+                mainThreadClassLoader = cl;
+            }
             r.run();
+        } else if (Thread.currentThread()
+            .getContextClassLoader() == mainThreadClassLoader) {
+            futureGet(executor.submit(r));
         } else {
             futureGet(executor.submit(bindClassloader(Executors.callable(r))));
         }
@@ -128,7 +144,15 @@ public class MainThreadExec {
         Objects.requireNonNull(r);
         try {
             if (isMainThread()) {
+                final ClassLoader cl = Thread.currentThread()
+                    .getContextClassLoader();
+                if (cl != mainThreadClassLoader) {
+                    mainThreadClassLoader = cl;
+                }
                 return r.call();
+            } else if (Thread.currentThread()
+                .getContextClassLoader() == mainThreadClassLoader) {
+                return futureGet(executor.submit(r));
             } else {
                 return futureGet(executor.submit(bindClassloader(r)));
             }

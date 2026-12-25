@@ -16,6 +16,8 @@
 package org.lwjglx.util.vector;
 
 import java.io.Serializable;
+import java.nio.BufferOverflowException;
+import java.nio.BufferUnderflowException;
 import java.nio.FloatBuffer;
 
 /**
@@ -79,17 +81,20 @@ public class Matrix3f extends Matrix implements Serializable {
      * @return this
      */
     public Matrix load(FloatBuffer buf) {
-
-        m00 = buf.get();
-        m01 = buf.get();
-        m02 = buf.get();
-        m10 = buf.get();
-        m11 = buf.get();
-        m12 = buf.get();
-        m20 = buf.get();
-        m21 = buf.get();
-        m22 = buf.get();
-
+        if (buf.remaining() < 9) {
+            throw new BufferUnderflowException();
+        }
+        final int pos = buf.position();
+        m00 = buf.get(pos);
+        m01 = buf.get(pos + 1);
+        m02 = buf.get(pos + 2);
+        m10 = buf.get(pos + 3);
+        m11 = buf.get(pos + 4);
+        m12 = buf.get(pos + 5);
+        m20 = buf.get(pos + 6);
+        m21 = buf.get(pos + 7);
+        m22 = buf.get(pos + 8);
+        buf.position(pos + 9);
         return this;
     }
 
@@ -100,53 +105,66 @@ public class Matrix3f extends Matrix implements Serializable {
      * @return this
      */
     public Matrix loadTranspose(FloatBuffer buf) {
-
-        m00 = buf.get();
-        m10 = buf.get();
-        m20 = buf.get();
-        m01 = buf.get();
-        m11 = buf.get();
-        m21 = buf.get();
-        m02 = buf.get();
-        m12 = buf.get();
-        m22 = buf.get();
-
+        if (buf.remaining() < 9) {
+            throw new BufferUnderflowException();
+        }
+        final int pos = buf.position();
+        m00 = buf.get(pos);
+        m10 = buf.get(pos + 1);
+        m20 = buf.get(pos + 2);
+        m01 = buf.get(pos + 3);
+        m11 = buf.get(pos + 4);
+        m21 = buf.get(pos + 5);
+        m02 = buf.get(pos + 6);
+        m12 = buf.get(pos + 7);
+        m22 = buf.get(pos + 8);
+        buf.position(pos + 9);
         return this;
     }
 
     /**
      * Store this matrix in a float buffer. The matrix is stored in column major (openGL) order.
-     * 
+     *
      * @param buf The buffer to store this matrix in
      */
     public Matrix store(FloatBuffer buf) {
-        buf.put(m00);
-        buf.put(m01);
-        buf.put(m02);
-        buf.put(m10);
-        buf.put(m11);
-        buf.put(m12);
-        buf.put(m20);
-        buf.put(m21);
-        buf.put(m22);
+        if (buf.remaining() < 9) {
+            throw new BufferOverflowException();
+        }
+        final int pos = buf.position();
+        buf.put(pos, m00);
+        buf.put(pos + 1, m01);
+        buf.put(pos + 2, m02);
+        buf.put(pos + 3, m10);
+        buf.put(pos + 4, m11);
+        buf.put(pos + 5, m12);
+        buf.put(pos + 6, m20);
+        buf.put(pos + 7, m21);
+        buf.put(pos + 8, m22);
+        buf.position(pos + 9);
         return this;
     }
 
     /**
      * Store this matrix in a float buffer. The matrix is stored in row major (maths) order.
-     * 
+     *
      * @param buf The buffer to store this matrix in
      */
     public Matrix storeTranspose(FloatBuffer buf) {
-        buf.put(m00);
-        buf.put(m10);
-        buf.put(m20);
-        buf.put(m01);
-        buf.put(m11);
-        buf.put(m21);
-        buf.put(m02);
-        buf.put(m12);
-        buf.put(m22);
+        if (buf.remaining() < 9) {
+            throw new BufferOverflowException();
+        }
+        final int pos = buf.position();
+        buf.put(pos, m00);
+        buf.put(pos + 1, m10);
+        buf.put(pos + 2, m20);
+        buf.put(pos + 3, m01);
+        buf.put(pos + 4, m11);
+        buf.put(pos + 5, m21);
+        buf.put(pos + 6, m02);
+        buf.put(pos + 7, m12);
+        buf.put(pos + 8, m22);
+        buf.position(pos + 9);
         return this;
     }
 

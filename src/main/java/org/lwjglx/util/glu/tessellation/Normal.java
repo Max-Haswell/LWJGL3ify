@@ -218,7 +218,7 @@ class Normal {
     public static void __gl_projectPolygon(GLUtessellatorImpl tess) {
         GLUvertex v, vHead = tess.mesh.vHead;
         double w;
-        double[] norm = new double[3];
+        double[] norm = tess.normScratch;
         double[] sUnit, tUnit;
         int i;
         boolean computedNormal = false;

@@ -58,8 +58,6 @@ public class PartialDisk extends Quadric {
     public void draw(float innerRadius, float outerRadius, int slices, int loops, float startAngle, float sweepAngle) {
 
         int i, j;
-        float[] sinCache = new float[CACHE_SIZE];
-        float[] cosCache = new float[CACHE_SIZE];
         float angle;
         float sintemp, costemp;
         float deltaRadius;
@@ -75,6 +73,10 @@ public class PartialDisk extends Quadric {
             System.err.println("PartialDisk: GLU_INVALID_VALUE");
             return;
         }
+
+        ensureTrigCache(CACHE_SIZE);
+        final float[] sinCache = this.sinCache;
+        final float[] cosCache = this.cosCache;
 
         if (sweepAngle < -360.0f) sweepAngle = 360.0f;
         if (sweepAngle > 360.0f) sweepAngle = 360.0f;

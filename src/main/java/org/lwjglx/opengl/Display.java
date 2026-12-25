@@ -618,22 +618,28 @@ public class Display {
     }
 
     public static DisplayMode[] getAvailableDisplayModes() {
-        return MainThreadExec.runOnMainThread(() -> {
-            int monitor = Sys.checkSdl(SDL_GetPrimaryDisplay());
-            final PointerBuffer modes = Sys.checkSdl(SDL_GetFullscreenDisplayModes(monitor));
-            try {
-                DisplayMode[] displayModes = new DisplayMode[modes.remaining()];
-                for (int i = 0; i < displayModes.length; i++) {
-                    final SDL_DisplayMode reader = new SDL_DisplayMode(modes.getByteBuffer(i, SDL_DisplayMode.SIZEOF));
-                    final int bpp = Sys.checkSdl(SDL_GetPixelFormatDetails(reader.format()))
-                        .bits_per_pixel();
-                    displayModes[i] = new DisplayMode(reader.w(), reader.h(), bpp, Math.round(reader.refresh_rate()));
-                }
-                return displayModes;
-            } finally {
-                modes.free();
+        return MainThreadExec.runOnMainThread(Display::getAvailableDisplayModesOnMainThread);
+    }
+
+    private static DisplayMode[] getAvailableDisplayModesOnMainThread() {
+        int monitor = Sys.checkSdl(SDL_GetPrimaryDisplay());
+        final PointerBuffer modes = Sys.checkSdl(SDL_GetFullscreenDisplayModes(monitor));
+        try {
+            DisplayMode[] displayModes = new DisplayMode[modes.remaining()];
+            for (int i = 0; i < displayModes.length; i++) {
+                final long modeAddr = Sys.checkSdl(modes.get(i));
+                final int bpp = Sys.checkSdl(SDL_GetPixelFormatDetails(SDL_DisplayMode.nformat(modeAddr)))
+                    .bits_per_pixel();
+                displayModes[i] = new DisplayMode(
+                    SDL_DisplayMode.nw(modeAddr),
+                    SDL_DisplayMode.nh(modeAddr),
+                    bpp,
+                    Math.round(SDL_DisplayMode.nrefresh_rate(modeAddr)));
             }
-        });
+            return displayModes;
+        } finally {
+            modes.free();
+        }
     }
 
     public static DisplayMode getDesktopDisplayMode() {
@@ -676,16 +682,22 @@ public class Display {
         return displayFramebufferHeight;
     }
 
-    public static synchronized void setTitle(String title) {
+    public static void setTitle(String title) {
         final String nextTitle = title != null ? title : "";
-        windowTitle = nextTitle;
-        if (isCreated() && sdlWindow != NULL && !nextTitle.equals(lastAppliedTitle)) {
-            MainThreadExec.runOnMainThread(() -> {
-                if (sdlWindow != NULL) {
-                    Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, nextTitle));
-                    lastAppliedTitle = nextTitle;
-                }
-            });
+        final String prevTitle = windowTitle;
+        if (nextTitle.equals(prevTitle) && (!isCreated() || sdlWindow == NULL || nextTitle.equals(lastAppliedTitle))) {
+            return;
+        }
+        synchronized (Display.class) {
+            windowTitle = nextTitle;
+            if (isCreated() && sdlWindow != NULL && !nextTitle.equals(lastAppliedTitle)) {
+                MainThreadExec.runOnMainThread(() -> {
+                    if (sdlWindow != NULL) {
+                        Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, nextTitle));
+                        lastAppliedTitle = nextTitle;
+                    }
+                });
+            }
         }
     }
 

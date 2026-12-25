@@ -90,6 +90,8 @@ public class GLUtessellatorImpl implements GLUtessellator {
     int cacheCount; /* number of cached vertices */
     CachedVertex[] cache = new CachedVertex[TESS_MAX_CACHE]; /* the vertex data */
     private final double[] clampedScratch = new double[3];
+    final double[] normScratch = new double[3];
+    GLUhalfEdge renderEdgeScratch;
 
     /*** rendering callbacks that also pass polygon data ***/
     private Object polygonData; /* client data for current polygon */
@@ -379,6 +381,16 @@ public class GLUtessellatorImpl implements GLUtessellator {
         ++cacheCount;
     }
 
+    private void clearCacheData() {
+        final CachedVertex[] v = cache;
+        final int count = cacheCount;
+        for (int i = 0; i < count; i++) {
+            if (v[i] != null) {
+                v[i].data = null;
+            }
+        }
+    }
+
     private boolean flushCache() {
         CachedVertex[] v = cache;
 
@@ -387,7 +399,9 @@ public class GLUtessellatorImpl implements GLUtessellator {
 
         for (int i = 0; i < cacheCount; i++) {
             CachedVertex vertex = v[i];
-            if (!addVertex(vertex.coords, vertex.data)) return false;
+            final Object data = vertex.data;
+            vertex.data = null;
+            if (!addVertex(vertex.coords, data)) return false;
         }
         cacheCount = 0;
         flushCacheOnNextVertex = false;
@@ -446,7 +460,10 @@ public class GLUtessellatorImpl implements GLUtessellator {
         requireState(TessState.T_DORMANT);
 
         state = TessState.T_IN_POLYGON;
-        cacheCount = 0;
+        if (cacheCount > 0) {
+            clearCacheData();
+            cacheCount = 0;
+        }
         flushCacheOnNextVertex = false;
         mesh = null;
 
@@ -488,6 +505,8 @@ public class GLUtessellatorImpl implements GLUtessellator {
                      * explicit mesh either.
                      */
                     if (Render.__gl_renderCache(this)) {
+                        clearCacheData();
+                        cacheCount = 0;
                         polygonData = null;
                         return;
                     }
@@ -560,6 +579,12 @@ public class GLUtessellatorImpl implements GLUtessellator {
         } catch (Exception e) {
             e.printStackTrace();
             callErrorOrErrorData(GLU_OUT_OF_MEMORY);
+        } finally {
+            if (cacheCount > 0) {
+                clearCacheData();
+                cacheCount = 0;
+            }
+            renderEdgeScratch = null;
         }
     }
 

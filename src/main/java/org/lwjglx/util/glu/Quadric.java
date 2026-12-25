@@ -32,6 +32,8 @@ public class Quadric {
     protected int orientation;
     protected boolean textureFlag;
     protected int normals;
+    protected float[] sinCache;
+    protected float[] cosCache;
 
     /**
      * Constructor for Quadric.
@@ -174,5 +176,18 @@ public class Quadric {
 
     protected float cos(float r) {
         return (float) Math.cos(r);
+    }
+
+    protected void ensureTrigCache(int length) {
+        if (sinCache == null || sinCache.length < length) {
+            int newLen = Math.max(length, 32);
+            if (sinCache != null && sinCache.length <= (Integer.MAX_VALUE >>> 1)) {
+                newLen = Math.max(newLen, sinCache.length * 2);
+            }
+            sinCache = new float[newLen];
+            cosCache = new float[newLen];
+        } else if (cosCache == null || cosCache.length < length) {
+            cosCache = new float[sinCache.length];
+        }
     }
 }

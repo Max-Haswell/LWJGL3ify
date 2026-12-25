@@ -70,6 +70,17 @@ public class Disk extends Quadric {
                  * texture of a gluDisk is a cut out of the texture unit square x, y in [-outerRadius, +outerRadius]; s,
                  * t in [0, 1] (linear mapping)
                  */
+                ensureTrigCache(slices + 1);
+                final float[] saCache = this.sinCache;
+                final float[] caCache = this.cosCache;
+                for (int s = 0; s < slices; s++) {
+                    float a = s * da;
+                    saCache[s] = sin(a);
+                    caCache[s] = cos(a);
+                }
+                saCache[slices] = 0.0f;
+                caCache[slices] = 1.0f;
+
                 float dtc = 2.0f * outerRadius;
                 float sa, ca;
                 float r1 = innerRadius;
@@ -80,11 +91,8 @@ public class Disk extends Quadric {
                         int s;
                         glBegin(GL_QUAD_STRIP);
                         for (s = 0; s <= slices; s++) {
-                            float a;
-                            if (s == slices) a = 0.0f;
-                            else a = s * da;
-                            sa = sin(a);
-                            ca = cos(a);
+                            sa = saCache[s];
+                            ca = caCache[s];
                             TXTR_COORD(0.5f + sa * r2 / dtc, 0.5f + ca * r2 / dtc);
                             glVertex2f(r2 * sa, r2 * ca);
                             TXTR_COORD(0.5f + sa * r1 / dtc, 0.5f + ca * r1 / dtc);
@@ -95,11 +103,8 @@ public class Disk extends Quadric {
                         int s;
                         glBegin(GL_QUAD_STRIP);
                         for (s = slices; s >= 0; s--) {
-                            float a;
-                            if (s == slices) a = 0.0f;
-                            else a = s * da;
-                            sa = sin(a);
-                            ca = cos(a);
+                            sa = saCache[s];
+                            ca = caCache[s];
                             TXTR_COORD(0.5f - sa * r2 / dtc, 0.5f + ca * r2 / dtc);
                             glVertex2f(r2 * sa, r2 * ca);
                             TXTR_COORD(0.5f - sa * r1 / dtc, 0.5f + ca * r1 / dtc);
@@ -112,21 +117,27 @@ public class Disk extends Quadric {
             }
             case GLU_LINE -> {
                 int l, s;
+                ensureTrigCache(Math.max(slices, 1));
+                final float[] saCache = this.sinCache;
+                final float[] caCache = this.cosCache;
+                for (s = 0; s < slices; s++) {
+                    float a = s * da;
+                    saCache[s] = sin(a);
+                    caCache[s] = cos(a);
+                }
                 /* draw loops */
                 for (l = 0; l <= loops; l++) {
                     float r = innerRadius + l * dr;
                     glBegin(GL_LINE_LOOP);
                     for (s = 0; s < slices; s++) {
-                        float a = s * da;
-                        glVertex2f(r * sin(a), r * cos(a));
+                        glVertex2f(r * saCache[s], r * caCache[s]);
                     }
                     glEnd();
                 }
                 /* draw spokes */
                 for (s = 0; s < slices; s++) {
-                    float a = s * da;
-                    float x = sin(a);
-                    float y = cos(a);
+                    float x = saCache[s];
+                    float y = caCache[s];
                     glBegin(GL_LINE_STRIP);
                     for (l = 0; l <= loops; l++) {
                         float r = innerRadius + l * dr;

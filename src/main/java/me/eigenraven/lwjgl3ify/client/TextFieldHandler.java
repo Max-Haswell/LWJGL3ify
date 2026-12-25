@@ -212,15 +212,23 @@ public final class TextFieldHandler {
             h = Math.round((mc.fontRenderer.FONT_HEIGHT + 2) * windowScale);
             cursor = Math.round(((GuiTextFieldExt) textField).lwjgl3ify$getCaretOffset() * windowScale);
         } else if (customTextInputAreaActive) {
-            final int[] custom;
+            final int cx;
+            final int cy;
+            final int cw;
+            final int ch;
+            final int cCursor;
             synchronized (customTextInputArea) {
-                custom = customTextInputArea.clone();
+                cx = customTextInputArea[0];
+                cy = customTextInputArea[1];
+                cw = customTextInputArea[2];
+                ch = customTextInputArea[3];
+                cCursor = customTextInputArea[4];
             }
-            x = Math.round(custom[0] * windowScale);
-            y = Math.round(custom[1] * windowScale);
-            w = Math.max(1, Math.round(custom[2] * windowScale));
-            h = Math.max(1, Math.round(custom[3] * windowScale));
-            cursor = Math.max(0, Math.round(custom[4] * windowScale));
+            x = Math.round(cx * windowScale);
+            y = Math.round(cy * windowScale);
+            w = Math.max(1, Math.round(cw * windowScale));
+            h = Math.max(1, Math.round(ch * windowScale));
+            cursor = Math.max(0, Math.round(cCursor * windowScale));
         } else {
             // Fallback for screens/mods that start text input without specifying a field rectangle:
             // anchor the IME candidate window cleanly in the lower-middle area instead of top-left (0,0).
@@ -253,9 +261,8 @@ public final class TextFieldHandler {
         textInputAreaSet = true;
         textInputAreaSent = MainThreadExec.runOnMainThread(() -> {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                final SDL_Rect.Buffer rect = SDL_Rect.malloc(1, stack);
-                rect.get(0)
-                    .set(x, y, w, h);
+                final SDL_Rect rect = SDL_Rect.malloc(stack);
+                rect.set(x, y, w, h);
                 return SDL_SetTextInputArea(Display.getWindow(), rect, cursor);
             }
         });

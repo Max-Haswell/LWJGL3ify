@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 
@@ -30,6 +31,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
     private static volatile boolean loggedFallback = false;
     private static final boolean IS_BIG_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN;
     private static final ThreadLocal<byte[]> PNG_READ_SCRATCH = ThreadLocal.withInitial(() -> new byte[8192]);
+    private static final int RGB_CHUNK_PIXELS = 2048;
 
     /**
      * Checks whether the host CPU supports the SSE4.2 / AVX / AVX2 instructions required by LWJGL's bundled libspng.
@@ -62,6 +64,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
     private final int width;
     private final int height;
     private long pointer;
+    private IntBuffer intView;
     private final int sizeBytes;
 
     private NativeBackedImage(int width, int height, long pointer) {
@@ -69,6 +72,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         this.width = width;
         this.height = height;
         this.pointer = pointer;
+        this.intView = MemoryUtil.memIntBuffer(pointer, width * height);
 
         // 4 channels: RGBA
         this.sizeBytes = width * height * 4;
@@ -123,45 +127,80 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         checkBounds(startX, startY);
         checkBounds(startX + w - 1, startY + h - 1);
 
-        final long basePtr = this.pointer;
-        final long rowStrideBytes = (long) this.width * 4L;
-        long rowPtr = basePtr + ((long) startX + (long) startY * this.width) * 4L;
+        final IntBuffer view = this.intView;
+        final int imgWidth = this.width;
 
-        if (!IS_BIG_ENDIAN) {
-            if (startX == 0 && w == this.width && scansize == this.width) {
-                final int totalPixels = w * h;
-                long pixelPtr = basePtr + (long) startY * rowStrideBytes;
-                int outIdx = offset;
-                for (int i = 0; i < totalPixels; i++) {
-                    final int color = MemoryUtil.memGetInt(pixelPtr);
-                    rgbArray[outIdx++] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16) | ((color >>> 16) & 0x000000FF);
-                    pixelPtr += 4L;
+        if (startX == 0 && w == imgWidth && scansize == imgWidth) {
+            final int totalPixels = w * h;
+            int srcIdx = startY * imgWidth;
+            int outIdx = offset;
+            int remaining = totalPixels;
+            if (!IS_BIG_ENDIAN) {
+                while (remaining > 0) {
+                    final int chunk = Math.min(remaining, RGB_CHUNK_PIXELS);
+                    view.get(srcIdx, rgbArray, outIdx, chunk);
+                    final int end = outIdx + chunk;
+                    for (int i = outIdx; i < end; i++) {
+                        final int color = rgbArray[i];
+                        rgbArray[i] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16) | ((color >>> 16) & 0x000000FF);
+                    }
+                    srcIdx += chunk;
+                    outIdx = end;
+                    remaining -= chunk;
+                }
+            } else {
+                while (remaining > 0) {
+                    final int chunk = Math.min(remaining, RGB_CHUNK_PIXELS);
+                    view.get(srcIdx, rgbArray, outIdx, chunk);
+                    final int end = outIdx + chunk;
+                    for (int i = outIdx; i < end; i++) {
+                        rgbArray[i] = rgbaNativeToArgb(rgbArray[i]);
+                    }
+                    srcIdx += chunk;
+                    outIdx = end;
+                    remaining -= chunk;
+                }
+            }
+        } else {
+            int srcIdx = startX + startY * imgWidth;
+            if (!IS_BIG_ENDIAN) {
+                for (int dy = 0; dy < h; dy++) {
+                    int outIdx = offset + dy * scansize;
+                    int curSrc = srcIdx;
+                    int xRem = w;
+                    while (xRem > 0) {
+                        final int chunk = Math.min(xRem, RGB_CHUNK_PIXELS);
+                        view.get(curSrc, rgbArray, outIdx, chunk);
+                        final int end = outIdx + chunk;
+                        for (int i = outIdx; i < end; i++) {
+                            final int color = rgbArray[i];
+                            rgbArray[i] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16)
+                                | ((color >>> 16) & 0x000000FF);
+                        }
+                        curSrc += chunk;
+                        outIdx = end;
+                        xRem -= chunk;
+                    }
+                    srcIdx += imgWidth;
                 }
             } else {
                 for (int dy = 0; dy < h; dy++) {
                     int outIdx = offset + dy * scansize;
-                    long pixelPtr = rowPtr;
-                    for (int dx = 0; dx < w; dx++) {
-                        final int color = MemoryUtil.memGetInt(pixelPtr);
-                        rgbArray[outIdx++] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16)
-                            | ((color >>> 16) & 0x000000FF);
-                        pixelPtr += 4L;
+                    int curSrc = srcIdx;
+                    int xRem = w;
+                    while (xRem > 0) {
+                        final int chunk = Math.min(xRem, RGB_CHUNK_PIXELS);
+                        view.get(curSrc, rgbArray, outIdx, chunk);
+                        final int end = outIdx + chunk;
+                        for (int i = outIdx; i < end; i++) {
+                            rgbArray[i] = rgbaNativeToArgb(rgbArray[i]);
+                        }
+                        curSrc += chunk;
+                        outIdx = end;
+                        xRem -= chunk;
                     }
-                    rowPtr += rowStrideBytes;
+                    srcIdx += imgWidth;
                 }
-            }
-        } else {
-            for (int dy = 0; dy < h; dy++) {
-                int outIdx = offset + dy * scansize;
-                long pixelPtr = rowPtr;
-                for (int dx = 0; dx < w; dx++) {
-                    final int color = MemoryUtil.memGetInt(pixelPtr);
-                    rgbArray[outIdx++] = ((color & 0x000000FF) << 24) | ((color & 0xFF000000) >>> 8)
-                        | ((color & 0x00FF0000) >>> 8)
-                        | ((color & 0x0000FF00) >>> 8);
-                    pixelPtr += 4L;
-                }
-                rowPtr += rowStrideBytes;
             }
         }
 
@@ -173,7 +212,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         checkOpen();
         checkBounds(x, z);
 
-        return rgbaNativeToArgb(MemoryUtil.memGetInt(this.pointer + (((long) x + (long) z * width) * 4L)));
+        return rgbaNativeToArgb(this.intView.get(x + z * width));
     }
 
     @Override
@@ -181,7 +220,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         checkOpen();
         checkBounds(x, z);
 
-        MemoryUtil.memPutInt(this.pointer + (((long) x + (long) z * width) * 4L), argbToRgbaNative(rgb));
+        this.intView.put(x + z * width, argbToRgbaNative(rgb));
     }
 
     @Override
@@ -195,6 +234,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
             MemoryUtil.nmemFree(this.pointer);
 
             this.pointer = 0L;
+            this.intView = null;
         }
     }
 
@@ -256,28 +296,69 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         ByteBuffer imgBuf = null;
         boolean readCompleted = false;
         try {
-            int allocSize = 4096;
-            try {
-                final int avail = stream.available();
-                if (avail > 0) {
-                    allocSize = Math.max(4096, Math.min(16 * 1024 * 1024, avail + 1));
+            if (stream instanceof FileInputStream) {
+                final FileChannel fileChannel = ((FileInputStream) stream).getChannel();
+                final long fileSize = fileChannel.size();
+                if (fileSize < 0L || fileSize > Integer.MAX_VALUE - 8L) {
+                    throw new IOException("PNG file size out of bounds: " + fileSize);
                 }
-            } catch (IOException ignored) {}
-            imgBuf = MemoryUtil.memAlloc(allocSize);
-            final byte[] scratch = PNG_READ_SCRATCH.get();
-            while (true) {
-                final int read = stream.read(scratch, 0, scratch.length);
-                if (read <= 0) {
-                    break;
-                }
-                if (imgBuf.remaining() < read) {
-                    int newCap = Math.max(imgBuf.capacity() * 2, imgBuf.position() + read);
-                    if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
-                        throw new IOException("PNG stream exceeds maximum buffer size");
+                imgBuf = MemoryUtil.memAlloc(Math.max(4096, (int) fileSize + 1));
+                while (fileChannel.read(imgBuf) != -1) {
+                    if (imgBuf.remaining() == 0) {
+                        final int newCap = Math.max(imgBuf.capacity() * 2, imgBuf.position() + 4096);
+                        if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                            throw new IOException("PNG stream exceeds maximum buffer size");
+                        }
+                        imgBuf = MemoryUtil.memRealloc(imgBuf, newCap);
                     }
-                    imgBuf = MemoryUtil.memRealloc(imgBuf, newCap);
                 }
-                imgBuf.put(scratch, 0, read);
+            } else if (stream instanceof ByteArrayInputStream && stream.available() > 0) {
+                imgBuf = MemoryUtil.memAlloc(stream.available());
+                final byte[] scratch = PNG_READ_SCRATCH.get();
+                while (true) {
+                    final int read = stream.read(scratch, 0, scratch.length);
+                    if (read < 0) {
+                        break;
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+                    if (imgBuf.remaining() < read) {
+                        final int newCap = Math.max(imgBuf.capacity() * 2, imgBuf.position() + read);
+                        if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                            throw new IOException("PNG stream exceeds maximum buffer size");
+                        }
+                        imgBuf = MemoryUtil.memRealloc(imgBuf, newCap);
+                    }
+                    imgBuf.put(scratch, 0, read);
+                }
+            } else {
+                int allocSize = 4096;
+                try {
+                    final int avail = stream.available();
+                    if (avail > 0) {
+                        allocSize = Math.max(4096, Math.min(16 * 1024 * 1024, avail + 1));
+                    }
+                } catch (IOException ignored) {}
+                imgBuf = MemoryUtil.memAlloc(allocSize);
+                final byte[] scratch = PNG_READ_SCRATCH.get();
+                while (true) {
+                    final int read = stream.read(scratch, 0, scratch.length);
+                    if (read < 0) {
+                        break;
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+                    if (imgBuf.remaining() < read) {
+                        int newCap = Math.max(imgBuf.capacity() * 2, imgBuf.position() + read);
+                        if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                            throw new IOException("PNG stream exceeds maximum buffer size");
+                        }
+                        imgBuf = MemoryUtil.memRealloc(imgBuf, newCap);
+                    }
+                    imgBuf.put(scratch, 0, read);
+                }
             }
             imgBuf.flip();
             readCompleted = true;
@@ -338,22 +419,30 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
                 final int avail = stream.available();
                 if (avail > 0) {
                     imgBuf = MemoryUtil.memAlloc(avail);
-                    final byte[] tmp = new byte[Math.min(avail, 65536)];
+                    final byte[] tmp = PNG_READ_SCRATCH.get();
                     while (true) {
-                        final int read = stream.read(tmp);
-                        if (read <= 0) {
+                        final int read = stream.read(tmp, 0, tmp.length);
+                        if (read < 0) {
                             break;
+                        }
+                        if (read == 0) {
+                            continue;
+                        }
+                        if (imgBuf.remaining() < read) {
+                            final int newCap = Math.max(imgBuf.capacity() * 2, imgBuf.position() + read);
+                            if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                                throw new IOException("PNG stream exceeds maximum buffer size");
+                            }
+                            imgBuf = MemoryUtil.memRealloc(imgBuf, newCap);
                         }
                         imgBuf.put(tmp, 0, read);
                     }
                     imgBuf.flip();
                 } else {
                     imgBuf = readResource(stream);
-                    imgBuf.rewind();
                 }
             } else {
                 imgBuf = readResource(stream);
-                imgBuf.rewind();
             }
             return decodeDirectBuffer(imgBuf, startNanos);
         } finally {
@@ -465,6 +554,7 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
                 }
             }
 
+            byteBuffer.flip();
             return byteBuffer;
         } catch (Throwable t) {
             if (byteBuffer != null) {

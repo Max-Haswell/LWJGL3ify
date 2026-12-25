@@ -1,6 +1,9 @@
 package org.lwjglx.opengl;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,32 +17,38 @@ import me.eigenraven.lwjgl3ify.api.GLCapabilitiesOverride;
 
 public class ContextCapabilities {
 
-    private static final Field[] GL_CAP_FIELDS;
-    private static final Field[] OUR_CAP_FIELDS;
-    private static final Map<String, Field> OUR_FIELDS_BY_NAME;
+    private static final VarHandle[] GL_CAP_GETTERS;
+    private static final VarHandle[] OUR_CAP_SETTERS;
+    private static final Map<String, VarHandle> OUR_SETTERS_BY_NAME;
 
     static {
-        final Map<String, Field> ours = new HashMap<>();
+        final MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+        final Map<String, VarHandle> ours = new HashMap<>(512);
         for (Field field : ContextCapabilities.class.getFields()) {
-            if (field.getType() == boolean.class) {
-                ours.put(field.getName(), field);
+            if (field.getType() == boolean.class && !Modifier.isFinal(field.getModifiers())
+                && !Modifier.isStatic(field.getModifiers())) {
+                try {
+                    ours.put(field.getName(), lookup.unreflectSetter(field));
+                } catch (IllegalAccessException ignored) {}
             }
         }
-        OUR_FIELDS_BY_NAME = ours;
-        final List<Field> srcList = new ArrayList<>();
-        final List<Field> dstList = new ArrayList<>();
+        OUR_SETTERS_BY_NAME = ours;
+        final List<VarHandle> srcList = new ArrayList<>(ours.size());
+        final List<VarHandle> dstList = new ArrayList<>(ours.size());
         for (Field field : GLCapabilities.class.getFields()) {
-            if (field.getType() != boolean.class) continue;
+            if (field.getType() != boolean.class || Modifier.isStatic(field.getModifiers())) continue;
             final String name = field.getName();
             if (!name.startsWith("GL_") && !name.startsWith("OpenGL")) continue;
-            final Field dst = ours.get(name);
+            final VarHandle dst = ours.get(name);
             if (dst != null) {
-                srcList.add(field);
-                dstList.add(dst);
+                try {
+                    srcList.add(lookup.unreflectGetter(field));
+                    dstList.add(dst);
+                } catch (IllegalAccessException ignored) {}
             }
         }
-        GL_CAP_FIELDS = srcList.toArray(new Field[0]);
-        OUR_CAP_FIELDS = dstList.toArray(new Field[0]);
+        GL_CAP_GETTERS = srcList.toArray(new VarHandle[0]);
+        OUR_CAP_SETTERS = dstList.toArray(new VarHandle[0]);
     }
 
     public ContextCapabilities() {
@@ -52,22 +61,20 @@ public class ContextCapabilities {
             }
         }
         if (cap != null) {
-            for (int i = 0; i < GL_CAP_FIELDS.length; i++) {
-                try {
-                    if (GL_CAP_FIELDS[i].getBoolean(cap)) {
-                        OUR_CAP_FIELDS[i].setBoolean(this, true);
-                    }
-                } catch (IllegalAccessException ignored) {}
+            final VarHandle[] getters = GL_CAP_GETTERS;
+            final VarHandle[] setters = OUR_CAP_SETTERS;
+            for (int i = 0; i < getters.length; i++) {
+                if ((boolean) getters[i].get(cap)) {
+                    setters[i].set(this, true);
+                }
             }
         } else {
             final Set<String> enabled = GLCapabilitiesOverride.get();
             if (!enabled.isEmpty()) {
                 for (String name : enabled) {
-                    final Field dst = OUR_FIELDS_BY_NAME.get(name);
+                    final VarHandle dst = OUR_SETTERS_BY_NAME.get(name);
                     if (dst != null) {
-                        try {
-                            dst.setBoolean(this, true);
-                        } catch (IllegalAccessException ignored) {}
+                        dst.set(this, true);
                     }
                 }
             }

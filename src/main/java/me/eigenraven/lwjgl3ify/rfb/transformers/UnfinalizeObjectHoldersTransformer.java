@@ -42,11 +42,61 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
     private static final int MAX_HOLDER_DESC_LEN;
     private static final String WAS_FINAL_DESC = Type.getDescriptor(WasFinalObjectHolder.class);
 
-    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.", "javax.swing.", "javax.imageio.",
-        "javax.sound.", "javax.crypto.", "javax.net.", "javax.naming.", "javax.sql.", "org.objectweb.asm.",
-        "org.apache.logging.log4j.", "com.google.gson.", "com.google.common.", "org.spongepowered.asm.",
-        "it.unimi.dsi.fastutil.", "gnu.trove.", "org.joml.", "org.yaml.snakeyaml.", "org.checkerframework.",
-        "org.slf4j." };
+    private static boolean isFastSkippedClass(String className) {
+        if (className == null || className.length() < 5) {
+            return true;
+        }
+        final char c0 = className.charAt(0);
+        final char c1 = className.charAt(1);
+        switch ((c0 << 8) | c1) {
+            case ('j' << 8) | 'a':
+                if (!className.startsWith("javax.")) {
+                    return className.startsWith("java.");
+                }
+                return className.startsWith("javax.swing.") || className.startsWith("javax.imageio.")
+                    || className.startsWith("javax.sound.") || className.startsWith("javax.crypto.")
+                    || className.startsWith("javax.net.") || className.startsWith("javax.naming.")
+                    || className.startsWith("javax.sql.") || className.startsWith("javax.accessibility.")
+                    || className.startsWith("javax.annotation.") || className.startsWith("javax.lang.")
+                    || className.startsWith("javax.management.") || className.startsWith("javax.print.")
+                    || className.startsWith("javax.rmi.") || className.startsWith("javax.security.")
+                    || className.startsWith("javax.tools.") || className.startsWith("javax.transaction.")
+                    || className.startsWith("javax.xml.parsers.") || className.startsWith("javax.xml.transform.")
+                    || className.startsWith("javax.xml.xpath.") || className.startsWith("javax.xml.stream.");
+            case ('j' << 8) | 'd':
+                return className.startsWith("jdk.");
+            case ('s' << 8) | 'u':
+                return className.startsWith("sun.");
+            case ('o' << 8) | 'r':
+                if (className.startsWith("org.apache.")) {
+                    return className.startsWith("org.apache.logging.log4j.") || className.startsWith("org.apache.commons.")
+                        || className.startsWith("org.apache.http.") || className.startsWith("org.apache.maven.");
+                }
+                return className.startsWith("org.objectweb.asm.") || className.startsWith("org.spongepowered.asm.")
+                    || className.startsWith("org.slf4j.") || className.startsWith("org.joml.")
+                    || className.startsWith("org.yaml.snakeyaml.") || className.startsWith("org.checkerframework.")
+                    || className.startsWith("org.hotswap.agent.") || className.startsWith("org.jetbrains.");
+            case ('c' << 8) | 'o':
+                if (className.startsWith("com.google.")) {
+                    return className.startsWith("com.google.gson.") || className.startsWith("com.google.common.")
+                        || className.startsWith("com.google.errorprone.") || className.startsWith("com.google.j2objc.");
+                }
+                if (className.startsWith("com.sun.")) {
+                    return className.startsWith("com.sun.imageio.") || className.startsWith("com.sun.java.")
+                        || className.startsWith("com.sun.management.") || className.startsWith("com.sun.crypto.")
+                        || className.startsWith("com.sun.nio.");
+                }
+                return className.startsWith("com.ibm.icu.") || className.startsWith("com.fasterxml.jackson.");
+            case ('i' << 8) | 't':
+                return className.startsWith("it.unimi.dsi.fastutil.");
+            case ('g' << 8) | 'n':
+                return className.startsWith("gnu.trove.");
+            case ('o' << 8) | 's':
+                return className.startsWith("oshi.");
+            default:
+                return false;
+        }
+    }
 
     static {
         int minLen = Integer.MAX_VALUE;
@@ -64,22 +114,6 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
     @Override
     public @NotNull String id() {
         return "unfinalize-object-holders";
-    }
-
-    private static boolean isFastSkippedClass(String className) {
-        if (className == null || className.isEmpty()) {
-            return true;
-        }
-        final char first = className.charAt(0);
-        if (first != 'j' && first != 's' && first != 'o' && first != 'c' && first != 'i' && first != 'g') {
-            return false;
-        }
-        for (int i = 0; i < FAST_SKIP_PREFIXES.length; i++) {
-            if (className.startsWith(FAST_SKIP_PREFIXES[i])) {
-                return true;
-            }
-        }
-        return false;
     }
 
     @Override
@@ -117,6 +151,8 @@ public class UnfinalizeObjectHoldersTransformer implements RfbClassTransformer {
             final int start = offset + 3;
             if (classBytes[start] == 'L' && classBytes[start + 1] == 'c'
                 && classBytes[start + 2] == 'p'
+                && classBytes[start + 3] == 'w'
+                && classBytes[start + 4] == '/'
                 && holderMatcher.matches(classBytes, start, length)) {
                 return true;
             }

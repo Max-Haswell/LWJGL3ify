@@ -38,6 +38,8 @@ public class StbStitcher {
 
         // Allocate memory for the rectangles and the context
         try (STBRPRect.Buffer rectBuf = STBRPRect.malloc(holderSize); STBRPContext ctx = STBRPContext.malloc();) {
+            final long rectsBase = rectBuf.address();
+            final int rectStride = STBRPRect.SIZEOF;
 
             // Initialize the rectangles that we'll be using in the calculation
             // While that's happening, sum up the area needed to fit all of the images
@@ -57,8 +59,13 @@ public class StbStitcher {
                 int height = holder.getHeight();
 
                 // The ID here is just the array index, for easy lookup later
-                rectBuf.get(j)
-                    .set(j, width, height, 0, 0, false);
+                final long rectAddr = rectsBase + (long) j * rectStride;
+                STBRPRect.nid(rectAddr, j);
+                STBRPRect.nw(rectAddr, width);
+                STBRPRect.nh(rectAddr, height);
+                STBRPRect.nx(rectAddr, 0);
+                STBRPRect.ny(rectAddr, 0);
+                STBRPRect.nwas_packed(rectAddr, 0);
 
                 sqSize += (long) width * (long) height;
                 if (width > maxW) {
@@ -150,11 +157,12 @@ public class StbStitcher {
                     }
 
                     for (int i = 0; i < holderSize; i++) {
-                        final STBRPRect rect = rectBuf.get(i);
-                        Stitcher.Holder holder = holders[rect.id()];
+                        final long rectAddr = rectsBase + (long) i * rectStride;
+                        final int rectId = STBRPRect.nid(rectAddr);
+                        Stitcher.Holder holder = holders[rectId];
 
                         // Ensure that everything is properly packed!
-                        if (!rect.was_packed()) {
+                        if (STBRPRect.nwas_packed(rectAddr) == 0) {
                             throw new StitcherException(
                                 holder,
                                 String.format(
@@ -175,7 +183,7 @@ public class StbStitcher {
 
                         // texture should not be rotated, so use false
                         holder.getAtlasSprite()
-                            .initSprite(atlasWidth, atlasHeight, rect.x(), rect.y(), false);
+                            .initSprite(atlasWidth, atlasHeight, STBRPRect.nx(rectAddr), STBRPRect.ny(rectAddr), false);
                     }
 
                     // Safeguard in case our calculation was off
@@ -198,9 +206,9 @@ public class StbStitcher {
             }
             Stitcher.Holder failedHolder = holders[0];
             for (int i = 0; i < holderSize; i++) {
-                final STBRPRect rect = rectBuf.get(i);
-                if (!rect.was_packed()) {
-                    failedHolder = holders[rect.id()];
+                final long rectAddr = rectsBase + (long) i * rectStride;
+                if (STBRPRect.nwas_packed(rectAddr) == 0) {
+                    failedHolder = holders[STBRPRect.nid(rectAddr)];
                     break;
                 }
             }

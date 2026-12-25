@@ -1,5 +1,6 @@
 package me.eigenraven.lwjgl3ify.rfb.transformers;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.jar.Attributes;
 import java.util.jar.Manifest;
@@ -17,7 +18,6 @@ import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.tree.ClassNode;
 
-import com.gtnewhorizons.retrofuturabootstrap.api.BytePatternMatcher;
 import com.gtnewhorizons.retrofuturabootstrap.api.ClassHeaderMetadata;
 import com.gtnewhorizons.retrofuturabootstrap.api.ClassNodeHandle;
 import com.gtnewhorizons.retrofuturabootstrap.api.ExtensibleClassLoader;
@@ -40,18 +40,19 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
         "me/eigenraven/lwjgl3ify/redirects/LiteLoaderClassPathUtilities",
         "me/eigenraven/lwjgl3ify/redirects/InvalidActivityException" };
 
-    private final BytePatternMatcher deprecatedClassMatcher = new BytePatternMatcher(
-        fromPrefixes,
-        BytePatternMatcher.Mode.Contains);
-    private final String[] excludedPackages;
+    private static final String LWJGL3_AWARE_DESC = Type.getDescriptor(Lwjgl3Aware.class);
 
-    /** Pure JDK / standard library / framework prefixes that never reference redirected LWJGL2 / JAXB / Nashorn / LiteLoader types. */
-    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.",
-        "javax.swing.", "javax.imageio.", "javax.sound.", "javax.crypto.", "javax.net.", "javax.naming.", "javax.sql.",
-        "org.objectweb.asm.", "org.apache.logging.log4j.", "com.google.gson.", "com.google.common.",
-        "com.google.errorprone.", "com.google.j2objc.", "com.ibm.icu.", "org.spongepowered.asm.",
-        "org.apache.commons.", "it.unimi.dsi.fastutil.", "gnu.trove.", "org.jetbrains.", "org.slf4j.",
-        "org.checkerframework.", "org.joml.", "org.yaml.snakeyaml.", "org.hotswap.agent." };
+    private static final byte[] PFX_ORG_LWJGL = "org/lwjgl/".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PFX_JAVAX_XML_BIND = "javax/xml/bind/".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PFX_JAVA_PACK200 = "java/util/jar/Pack200".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PFX_JDK_NASHORN = "jdk/nashorn/".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PFX_JAVAX_SCRIPT_SEM = "javax/script/ScriptEngineManager".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PFX_COM_MUMFREY = "com/mumfrey/liteloader/launch/ClassPathUtilities"
+        .getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PFX_JAVAX_ACTIVITY = "javax/activity/InvalidActivityException"
+        .getBytes(StandardCharsets.US_ASCII);
+
+    private final String[] excludedPackages;
 
     private static final int MIN_PATTERN_LEN;
     /**
@@ -63,9 +64,7 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
 
     static {
         int minLen = Integer.MAX_VALUE;
-        for (String p : new String[] { "org/lwjgl/", "javax/xml/bind/", "java/util/jar/Pack200", "jdk/nashorn/",
-            "javax/script/ScriptEngineManager", "com/mumfrey/liteloader/launch/ClassPathUtilities",
-            "javax/activity/InvalidActivityException" }) {
+        for (String p : fromPrefixes) {
             if (p.length() < minLen) {
                 minLen = p.length();
             }
@@ -111,22 +110,119 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
     }
 
     private static boolean isFastSkippedClass(String className) {
-        if (className == null || className.isEmpty()) {
+        if (className == null || className.length() < 5) {
             return true;
         }
-        final int first = className.charAt(0);
-        if (first != 'j' && first != 's' && first != 'o' && first != 'c' && first != 'i' && first != 'g') {
+        final char c0 = className.charAt(0);
+        final char c1 = className.charAt(1);
+        switch ((c0 << 8) | c1) {
+            case ('j' << 8) | 'a':
+                if (className.startsWith("java.") || className.startsWith("jakarta.xml.bind.")) {
+                    return true;
+                }
+                if (!className.startsWith("javax.")) {
+                    return false;
+                }
+                return className.startsWith("javax.swing.") || className.startsWith("javax.imageio.")
+                    || className.startsWith("javax.sound.") || className.startsWith("javax.crypto.")
+                    || className.startsWith("javax.net.") || className.startsWith("javax.naming.")
+                    || className.startsWith("javax.sql.") || className.startsWith("javax.accessibility.")
+                    || className.startsWith("javax.annotation.") || className.startsWith("javax.lang.")
+                    || className.startsWith("javax.management.") || className.startsWith("javax.print.")
+                    || className.startsWith("javax.rmi.") || className.startsWith("javax.security.")
+                    || className.startsWith("javax.tools.") || className.startsWith("javax.transaction.")
+                    || className.startsWith("javax.xml.parsers.") || className.startsWith("javax.xml.transform.")
+                    || className.startsWith("javax.xml.xpath.") || className.startsWith("javax.xml.stream.");
+            case ('j' << 8) | 'd':
+                return className.startsWith("jdk.");
+            case ('s' << 8) | 'u':
+                return className.startsWith("sun.");
+            case ('o' << 8) | 'r':
+                if (className.startsWith("org.lwjgl.") || className.startsWith("org.lwjglx.")
+                    || className.startsWith("org.slf4j.") || className.startsWith("org.joml.")
+                    || className.startsWith("org.jetbrains.")) {
+                    return true;
+                }
+                if (className.startsWith("org.apache.")) {
+                    return className.startsWith("org.apache.logging.log4j.") || className.startsWith("org.apache.commons.")
+                        || className.startsWith("org.apache.http.") || className.startsWith("org.apache.maven.");
+                }
+                return className.startsWith("org.objectweb.asm.") || className.startsWith("org.spongepowered.asm.")
+                    || className.startsWith("org.checkerframework.") || className.startsWith("org.yaml.snakeyaml.")
+                    || className.startsWith("org.hotswap.agent.") || className.startsWith("org.openjdk.nashorn.");
+            case ('c' << 8) | 'o':
+                if (className.startsWith("com.google.")) {
+                    return className.startsWith("com.google.gson.") || className.startsWith("com.google.common.")
+                        || className.startsWith("com.google.errorprone.") || className.startsWith("com.google.j2objc.");
+                }
+                if (className.startsWith("com.sun.")) {
+                    return className.startsWith("com.sun.imageio.") || className.startsWith("com.sun.java.")
+                        || className.startsWith("com.sun.management.") || className.startsWith("com.sun.crypto.")
+                        || className.startsWith("com.sun.nio.");
+                }
+                return className.startsWith("com.ibm.icu.") || className.startsWith("com.fasterxml.jackson.");
+            case ('i' << 8) | 't':
+                return className.startsWith("it.unimi.dsi.fastutil.");
+            case ('g' << 8) | 'n':
+                return className.startsWith("gnu.trove.");
+            case ('o' << 8) | 's':
+                return className.startsWith("oshi.");
+            default:
+                return false;
+        }
+    }
+
+    private static boolean matchesExact(byte[] bytes, int pos, int endPos, byte[] pattern) {
+        final int len = pattern.length;
+        if (pos + len > endPos) {
             return false;
         }
-        for (int i = 0; i < FAST_SKIP_PREFIXES.length; i++) {
-            if (className.startsWith(FAST_SKIP_PREFIXES[i])) {
-                return true;
+        for (int i = 0; i < len; i++) {
+            if (bytes[pos + i] != pattern[i]) {
+                return false;
             }
+        }
+        return true;
+    }
+
+    private static boolean matchesRedirectAt(byte[] bytes, int pos, int endPos) {
+        final byte b0 = bytes[pos];
+        if (b0 == 'o') {
+            return bytes[pos + 1] == 'r' && bytes[pos + 2] == 'g' && matchesExact(bytes, pos, endPos, PFX_ORG_LWJGL);
+        }
+        if (b0 == 'j') {
+            final byte b1 = bytes[pos + 1];
+            if (b1 == 'd') {
+                return matchesExact(bytes, pos, endPos, PFX_JDK_NASHORN);
+            }
+            if (b1 == 'a' && pos + 7 <= endPos && bytes[pos + 2] == 'v' && bytes[pos + 3] == 'a') {
+                final byte b4 = bytes[pos + 4];
+                if (b4 == '/') {
+                    return matchesExact(bytes, pos, endPos, PFX_JAVA_PACK200);
+                }
+                if (b4 == 'x' && bytes[pos + 5] == '/') {
+                    final byte b6 = bytes[pos + 6];
+                    if (b6 == 'x') {
+                        return matchesExact(bytes, pos, endPos, PFX_JAVAX_XML_BIND);
+                    }
+                    if (b6 == 's') {
+                        return matchesExact(bytes, pos, endPos, PFX_JAVAX_SCRIPT_SEM);
+                    }
+                    if (b6 == 'a') {
+                        return matchesExact(bytes, pos, endPos, PFX_JAVAX_ACTIVITY);
+                    }
+                }
+            }
+            return false;
+        }
+        if (b0 == 'c') {
+            return pos + 5 <= endPos && bytes[pos + 1] == 'o' && bytes[pos + 2] == 'm' && bytes[pos + 3] == '/'
+                && bytes[pos + 4] == 'm' && matchesExact(bytes, pos, endPos, PFX_COM_MUMFREY);
         }
         return false;
     }
 
-    private boolean matchesConstantPool(byte[] classBytes, ClassHeaderMetadata metadata) {
+    private static boolean matchesConstantPool(byte[] classBytes, ClassHeaderMetadata metadata) {
         final int[] utf8Offsets = metadata.constantPoolUtf8EntryOffsets;
         if (utf8Offsets == null || utf8Offsets.length == 0 || classBytes == null) {
             return false;
@@ -144,8 +240,18 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
             if (!ALLOWED_UTF8_FIRST_BYTE[firstByte]) {
                 continue;
             }
-            if (deprecatedClassMatcher.matches(classBytes, start, length)) {
-                return true;
+            final int endPos = start + length;
+            if (firstByte == 'o' || firstByte == 'j' || firstByte == 'c') {
+                if (matchesRedirectAt(classBytes, start, endPos)) {
+                    return true;
+                }
+            } else {
+                final int endLimit = endPos - MIN_PATTERN_LEN;
+                for (int p = start; p <= endLimit; p++) {
+                    if (matchesRedirectAt(classBytes, p, endPos)) {
+                        return true;
+                    }
+                }
             }
         }
         return false;
@@ -262,7 +368,7 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
 
         @Override
         public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
-            if (desc.equals(Type.getDescriptor(Lwjgl3Aware.class))) {
+            if (LWJGL3_AWARE_DESC.equals(desc)) {
                 throw new Lwjgl3AwareException();
             }
             return super.visitAnnotation(desc, visible);

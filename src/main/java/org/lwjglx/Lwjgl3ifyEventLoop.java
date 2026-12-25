@@ -2,6 +2,9 @@ package org.lwjglx;
 
 import static org.lwjgl.sdl.SDLError.*;
 import static org.lwjgl.sdl.SDLEvents.*;
+import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_QUIT;
+import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_FIRST;
+import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_LAST;
 import static org.lwjgl.sdl.SDLInit.*;
 import static org.lwjgl.sdl.SDLKeyboard.*;
 import static org.lwjgl.sdl.SDLKeycode.*;
@@ -60,10 +63,13 @@ public class Lwjgl3ifyEventLoop {
         while ((peepedEvents = SDL_PeepEvents(eventPeepArray, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST)) > 0) {
             for (int i = 0; i < peepedEvents; i++) {
                 memCopy(eventPeepArray.address(i), event.address(), event.sizeof());
-                if (Display.lwjgl3ify$handleSdlEvent()) {
+                final int eventType = event.type();
+                if ((eventType == SDL_EVENT_QUIT
+                    || (eventType >= SDL_EVENT_WINDOW_FIRST && eventType <= SDL_EVENT_WINDOW_LAST))
+                    && Display.lwjgl3ify$handleSdlEvent()) {
                     continue;
                 }
-                switch (event.type()) {
+                switch (eventType) {
                     case SDL_EVENT_MOUSE_MOTION -> {
                         if (Config.DEBUG_PRINT_MOUSE_EVENTS) {
                             Lwjgl3ify.LOG.info(
@@ -89,7 +95,7 @@ public class Lwjgl3ifyEventLoop {
                         }
                         Mouse.addButtonEvent(
                             Mouse.sdlToLwjglMouseButton(mouseButtonEvent.button()),
-                            event.type() == SDL_EVENT_MOUSE_BUTTON_DOWN);
+                            eventType == SDL_EVENT_MOUSE_BUTTON_DOWN);
                     }
                     case SDL_EVENT_MOUSE_WHEEL -> {
                         float xoffset = mouseWheelEvent.x();
@@ -239,10 +245,14 @@ public class Lwjgl3ifyEventLoop {
             }
         } else if (rawKeyCode >= SDLK_KP_1 && rawKeyCode <= SDLK_KP_0
             && (kmods & SDL_KMOD_NUM) != 0
-            && (kmods & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0
-            && (Display.getWindow() == NULL || !SDL_TextInputActive(Display.getWindow()))) {
-                int digit = rawKeyCode == SDLK_KP_0 ? '0' : '1' + rawKeyCode - SDLK_KP_1;
-                Keyboard.addSdlKeyEvent(keyCode, scanCode, enumAction, kmods, digit, ns);
+            && (kmods & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0) {
+                final long window = Display.getWindow();
+                if (window == NULL || !SDL_TextInputActive(window)) {
+                    int digit = rawKeyCode == SDLK_KP_0 ? '0' : '1' + rawKeyCode - SDLK_KP_1;
+                    Keyboard.addSdlKeyEvent(keyCode, scanCode, enumAction, kmods, digit, ns);
+                } else {
+                    Keyboard.addSdlKeyEvent(keyCode, scanCode, enumAction, kmods, rawKeyCodeToChar(rawKeyCode), ns);
+                }
             } else { // Other key with no char event associated
                 Keyboard.addSdlKeyEvent(keyCode, scanCode, enumAction, kmods, rawKeyCodeToChar(rawKeyCode), ns);
             }

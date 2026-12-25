@@ -73,10 +73,18 @@ public class Cylinder extends Quadric {
         // Z component of normal vectors
 
         if (super.drawStyle == GLU_POINT) {
+            ensureTrigCache(Math.max(slices, 1));
+            final float[] cosA = this.cosCache;
+            final float[] sinA = this.sinCache;
+            for (i = 0; i < slices; i++) {
+                float a = i * da;
+                cosA[i] = cos(a);
+                sinA[i] = sin(a);
+            }
             glBegin(GL_POINTS);
             for (i = 0; i < slices; i++) {
-                x = cos((i * da));
-                y = sin((i * da));
+                x = cosA[i];
+                y = sinA[i];
                 normal3f(x * nsign, y * nsign, nz * nsign);
 
                 z = 0.0f;
@@ -89,6 +97,14 @@ public class Cylinder extends Quadric {
             }
             glEnd();
         } else if (super.drawStyle == GLU_LINE || super.drawStyle == GLU_SILHOUETTE) {
+            ensureTrigCache(Math.max(slices, 1));
+            final float[] cosA = this.cosCache;
+            final float[] sinA = this.sinCache;
+            for (i = 0; i < slices; i++) {
+                float a = i * da;
+                cosA[i] = cos(a);
+                sinA[i] = sin(a);
+            }
             // Draw rings
             if (super.drawStyle == GLU_LINE) {
                 z = 0.0f;
@@ -96,8 +112,8 @@ public class Cylinder extends Quadric {
                 for (j = 0; j <= stacks; j++) {
                     glBegin(GL_LINE_LOOP);
                     for (i = 0; i < slices; i++) {
-                        x = cos((i * da));
-                        y = sin((i * da));
+                        x = cosA[i];
+                        y = sinA[i];
                         normal3f(x * nsign, y * nsign, nz * nsign);
                         glVertex3f((x * r), (y * r), z);
                     }
@@ -110,16 +126,16 @@ public class Cylinder extends Quadric {
                 if (baseRadius != 0.0) {
                     glBegin(GL_LINE_LOOP);
                     for (i = 0; i < slices; i++) {
-                        x = cos((i * da));
-                        y = sin((i * da));
+                        x = cosA[i];
+                        y = sinA[i];
                         normal3f(x * nsign, y * nsign, nz * nsign);
                         glVertex3f((x * baseRadius), (y * baseRadius), 0.0f);
                     }
                     glEnd();
                     glBegin(GL_LINE_LOOP);
                     for (i = 0; i < slices; i++) {
-                        x = cos((i * da));
-                        y = sin((i * da));
+                        x = cosA[i];
+                        y = sinA[i];
                         normal3f(x * nsign, y * nsign, nz * nsign);
                         glVertex3f((x * topRadius), (y * topRadius), height);
                     }
@@ -129,14 +145,25 @@ public class Cylinder extends Quadric {
             // draw length lines
             glBegin(GL_LINES);
             for (i = 0; i < slices; i++) {
-                x = cos((i * da));
-                y = sin((i * da));
+                x = cosA[i];
+                y = sinA[i];
                 normal3f(x * nsign, y * nsign, nz * nsign);
                 glVertex3f((x * baseRadius), (y * baseRadius), 0.0f);
                 glVertex3f((x * topRadius), (y * topRadius), (height));
             }
             glEnd();
         } else if (super.drawStyle == GLU_FILL) {
+            ensureTrigCache(slices + 1);
+            final float[] sinA = this.sinCache;
+            final float[] cosA = this.cosCache;
+            for (i = 0; i < slices; i++) {
+                float a = i * da;
+                sinA[i] = sin(a);
+                cosA[i] = cos(a);
+            }
+            sinA[slices] = 0.0f;
+            cosA[slices] = 1.0f;
+
             float ds = 1.0f / slices;
             float dt = 1.0f / stacks;
             float t = 0.0f;
@@ -146,13 +173,8 @@ public class Cylinder extends Quadric {
                 float s = 0.0f;
                 glBegin(GL_QUAD_STRIP);
                 for (i = 0; i <= slices; i++) {
-                    if (i == slices) {
-                        x = sin(0.0f);
-                        y = cos(0.0f);
-                    } else {
-                        x = sin((i * da));
-                        y = cos((i * da));
-                    }
+                    x = sinA[i];
+                    y = cosA[i];
                     if (nsign == 1.0f) {
                         normal3f((x * nsign), (y * nsign), (nz * nsign));
                         TXTR_COORD(s, t);

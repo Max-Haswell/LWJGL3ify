@@ -122,41 +122,54 @@ class Render {
          * the most triangles (a greedy approach).
          */
         GLUhalfEdge e = fOrig.anEdge;
-        FaceCount max = new FaceCount();
-        FaceCount newFace;
-
-        max.size = 1;
-        max.eStart = e;
-        max.render = renderTriangle;
+        long maxSize = 1;
+        GLUhalfEdge maxEdge = e;
+        renderCallBack maxRender = renderTriangle;
 
         if (!tess.flagBoundary) {
-            newFace = MaximumFan(e);
-            if (newFace.size > max.size) {
-                max = newFace;
+            long newSize;
+            final GLUhalfEdge edge1 = e.Lnext;
+            final GLUhalfEdge edge2 = e.Onext.Sym;
+
+            newSize = maximumFanSize(tess, e);
+            if (newSize > maxSize) {
+                maxSize = newSize;
+                maxEdge = tess.renderEdgeScratch;
+                maxRender = renderFan;
             }
-            newFace = MaximumFan(e.Lnext);
-            if (newFace.size > max.size) {
-                max = newFace;
+            newSize = maximumFanSize(tess, edge1);
+            if (newSize > maxSize) {
+                maxSize = newSize;
+                maxEdge = tess.renderEdgeScratch;
+                maxRender = renderFan;
             }
-            newFace = MaximumFan(e.Onext.Sym);
-            if (newFace.size > max.size) {
-                max = newFace;
+            newSize = maximumFanSize(tess, edge2);
+            if (newSize > maxSize) {
+                maxSize = newSize;
+                maxEdge = tess.renderEdgeScratch;
+                maxRender = renderFan;
             }
 
-            newFace = MaximumStrip(e);
-            if (newFace.size > max.size) {
-                max = newFace;
+            newSize = maximumStripSize(tess, e);
+            if (newSize > maxSize) {
+                maxSize = newSize;
+                maxEdge = tess.renderEdgeScratch;
+                maxRender = renderStrip;
             }
-            newFace = MaximumStrip(e.Lnext);
-            if (newFace.size > max.size) {
-                max = newFace;
+            newSize = maximumStripSize(tess, edge1);
+            if (newSize > maxSize) {
+                maxSize = newSize;
+                maxEdge = tess.renderEdgeScratch;
+                maxRender = renderStrip;
             }
-            newFace = MaximumStrip(e.Onext.Sym);
-            if (newFace.size > max.size) {
-                max = newFace;
+            newSize = maximumStripSize(tess, edge2);
+            if (newSize > maxSize) {
+                maxSize = newSize;
+                maxEdge = tess.renderEdgeScratch;
+                maxRender = renderStrip;
             }
         }
-        max.render.render(tess, max.eStart, max.size);
+        maxRender.render(tess, maxEdge, maxSize);
     }
 
     /*
@@ -184,6 +197,61 @@ class Render {
         }
 
         /* else absorb trailing semicolon */
+    }
+
+    private static long maximumFanSize(GLUtessellatorImpl tess, GLUhalfEdge eOrig) {
+        long size = 0;
+        GLUface trail = null;
+        GLUhalfEdge e;
+
+        for (e = eOrig; !Marked(e.Lface); e = e.Onext) {
+            trail = AddToTrail(e.Lface, trail);
+            ++size;
+        }
+        for (e = eOrig; !Marked(e.Sym.Lface); e = e.Sym.Lnext) {
+            trail = AddToTrail(e.Sym.Lface, trail);
+            ++size;
+        }
+        tess.renderEdgeScratch = e;
+        FreeTrail(trail);
+        return size;
+    }
+
+    private static long maximumStripSize(GLUtessellatorImpl tess, GLUhalfEdge eOrig) {
+        long headSize = 0;
+        long tailSize = 0;
+        GLUface trail = null;
+        GLUhalfEdge e;
+
+        for (e = eOrig; !Marked(e.Lface); ++tailSize, e = e.Onext) {
+            trail = AddToTrail(e.Lface, trail);
+            ++tailSize;
+            e = e.Lnext.Sym;
+            if (Marked(e.Lface)) break;
+            trail = AddToTrail(e.Lface, trail);
+        }
+        final GLUhalfEdge eTail = e;
+
+        for (e = eOrig; !Marked(e.Sym.Lface); ++headSize, e = e.Sym.Onext.Sym) {
+            trail = AddToTrail(e.Sym.Lface, trail);
+            ++headSize;
+            e = e.Sym.Lnext;
+            if (Marked(e.Sym.Lface)) break;
+            trail = AddToTrail(e.Sym.Lface, trail);
+        }
+        final GLUhalfEdge eHead = e;
+
+        long size = tailSize + headSize;
+        if (IsEven(tailSize)) {
+            tess.renderEdgeScratch = eTail.Sym;
+        } else if (IsEven(headSize)) {
+            tess.renderEdgeScratch = eHead;
+        } else {
+            --size;
+            tess.renderEdgeScratch = eHead.Onext;
+        }
+        FreeTrail(trail);
+        return size;
     }
 
     static FaceCount MaximumFan(GLUhalfEdge eOrig) {
@@ -399,7 +467,7 @@ class Render {
         // CachedVertex vc;
         int vc;
         double dot, xc, yc, zc, xp, yp, zp;
-        double[] n = new double[3];
+        double nx, ny, nz;
         int sign = 0;
 
         /*
@@ -415,37 +483,41 @@ class Render {
             norm[0] = norm[1] = norm[2] = 0.0;
         }
 
+        final double v0x = v[0].coords[0];
+        final double v0y = v[0].coords[1];
+        final double v0z = v[0].coords[2];
         vc = 1;
-        xc = v[vc].coords[0] - v[0].coords[0];
-        yc = v[vc].coords[1] - v[0].coords[1];
-        zc = v[vc].coords[2] - v[0].coords[2];
+        xc = v[vc].coords[0] - v0x;
+        yc = v[vc].coords[1] - v0y;
+        zc = v[vc].coords[2] - v0z;
         while (++vc < vn) {
+            final double[] vcCoords = v[vc].coords;
             xp = xc;
             yp = yc;
             zp = zc;
-            xc = v[vc].coords[0] - v[0].coords[0];
-            yc = v[vc].coords[1] - v[0].coords[1];
-            zc = v[vc].coords[2] - v[0].coords[2];
+            xc = vcCoords[0] - v0x;
+            yc = vcCoords[1] - v0y;
+            zc = vcCoords[2] - v0z;
 
             /* Compute (vp - v0) cross (vc - v0) */
-            n[0] = yp * zc - zp * yc;
-            n[1] = zp * xc - xp * zc;
-            n[2] = xp * yc - yp * xc;
+            nx = yp * zc - zp * yc;
+            ny = zp * xc - xp * zc;
+            nz = xp * yc - yp * xc;
 
-            dot = n[0] * norm[0] + n[1] * norm[1] + n[2] * norm[2];
+            dot = nx * norm[0] + ny * norm[1] + nz * norm[2];
             if (!check) {
                 /*
                  * Reverse the contribution of back-facing triangles to get a reasonable normal for self-intersecting
                  * polygons (see above)
                  */
                 if (dot >= 0) {
-                    norm[0] += n[0];
-                    norm[1] += n[1];
-                    norm[2] += n[2];
+                    norm[0] += nx;
+                    norm[1] += ny;
+                    norm[2] += nz;
                 } else {
-                    norm[0] -= n[0];
-                    norm[1] -= n[1];
-                    norm[2] -= n[2];
+                    norm[0] -= nx;
+                    norm[1] -= ny;
+                    norm[2] -= nz;
                 }
             } else if (dot != 0) {
                 /* Check the new orientation for consistency with previous triangles */
@@ -472,7 +544,7 @@ class Render {
         int vn = tess.cacheCount;
         // CachedVertex vc;
         int vc;
-        double[] norm = new double[3];
+        double[] norm = tess.normScratch;
         int sign;
 
         if (tess.cacheCount < 3) {

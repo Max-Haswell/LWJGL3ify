@@ -99,6 +99,59 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
         return false;
     }
 
+    private static boolean isFastSkippedClass(String className) {
+        if (className == null || className.length() < 5) {
+            return true;
+        }
+        final char c0 = className.charAt(0);
+        final char c1 = className.charAt(1);
+        switch ((c0 << 8) | c1) {
+            case ('j' << 8) | 'a':
+                if (!className.startsWith("javax.")) {
+                    return className.startsWith("java.");
+                }
+                return className.startsWith("javax.swing.") || className.startsWith("javax.imageio.")
+                    || className.startsWith("javax.sound.") || className.startsWith("javax.crypto.")
+                    || className.startsWith("javax.net.") || className.startsWith("javax.naming.")
+                    || className.startsWith("javax.sql.") || className.startsWith("javax.accessibility.")
+                    || className.startsWith("javax.annotation.") || className.startsWith("javax.lang.")
+                    || className.startsWith("javax.management.") || className.startsWith("javax.print.")
+                    || className.startsWith("javax.rmi.") || className.startsWith("javax.security.")
+                    || className.startsWith("javax.tools.") || className.startsWith("javax.transaction.");
+            case ('j' << 8) | 'd':
+                return className.startsWith("jdk.");
+            case ('s' << 8) | 'u':
+                return className.startsWith("sun.");
+            case ('o' << 8) | 'r':
+                if (className.startsWith("org.apache.")) {
+                    return className.startsWith("org.apache.logging.log4j.") || className.startsWith("org.apache.commons.");
+                }
+                return className.startsWith("org.objectweb.asm.") || className.startsWith("org.spongepowered.asm.")
+                    || className.startsWith("org.slf4j.") || className.startsWith("org.joml.")
+                    || className.startsWith("org.yaml.snakeyaml.") || className.startsWith("org.checkerframework.")
+                    || className.startsWith("org.hotswap.agent.") || className.startsWith("org.jetbrains.");
+            case ('c' << 8) | 'o':
+                if (className.startsWith("com.google.")) {
+                    return className.startsWith("com.google.gson.") || className.startsWith("com.google.common.")
+                        || className.startsWith("com.google.errorprone.") || className.startsWith("com.google.j2objc.");
+                }
+                if (className.startsWith("com.sun.")) {
+                    return className.startsWith("com.sun.imageio.") || className.startsWith("com.sun.java.")
+                        || className.startsWith("com.sun.management.") || className.startsWith("com.sun.crypto.")
+                        || className.startsWith("com.sun.nio.");
+                }
+                return className.startsWith("com.ibm.icu.") || className.startsWith("com.fasterxml.jackson.");
+            case ('i' << 8) | 't':
+                return className.startsWith("it.unimi.dsi.fastutil.");
+            case ('g' << 8) | 'n':
+                return className.startsWith("gnu.trove.");
+            case ('o' << 8) | 's':
+                return className.startsWith("oshi.");
+            default:
+                return false;
+        }
+    }
+
     @Override
     public boolean shouldTransformClass(@NotNull ExtensibleClassLoader extensibleClassLoader,
         @NotNull RfbClassTransformer.Context context, @Nullable Manifest manifest, @NotNull String className,
@@ -108,6 +161,9 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
         }
         if (EarlyConfig.EXTENSIBLE_ENUMS.contains(className)) {
             return true;
+        }
+        if (isFastSkippedClass(className)) {
+            return false;
         }
         final FastClassAccessor accessor = classNodeHandle.getFastAccessor();
         if (accessor == null || !accessor.isEnum()) {
