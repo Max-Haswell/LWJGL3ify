@@ -261,8 +261,11 @@ public final class TextFieldHandler {
         textInputAreaSet = true;
         textInputAreaSent = MainThreadExec.runOnMainThread(() -> {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                final SDL_Rect rect = SDL_Rect.malloc(stack);
-                rect.set(x, y, w, h);
+                final SDL_Rect.Buffer rect = SDL_Rect.malloc(1, stack);
+                rect.x(x)
+                    .y(y)
+                    .w(w)
+                    .h(h);
                 return SDL_SetTextInputArea(Display.getWindow(), rect, cursor);
             }
         });

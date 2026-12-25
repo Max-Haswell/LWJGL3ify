@@ -28,7 +28,7 @@ public class ContextCapabilities {
             if (field.getType() == boolean.class && !Modifier.isFinal(field.getModifiers())
                 && !Modifier.isStatic(field.getModifiers())) {
                 try {
-                    ours.put(field.getName(), lookup.unreflectSetter(field));
+                    ours.put(field.getName(), lookup.unreflectVarHandle(field));
                 } catch (IllegalAccessException ignored) {}
             }
         }
@@ -42,7 +42,7 @@ public class ContextCapabilities {
             final VarHandle dst = ours.get(name);
             if (dst != null) {
                 try {
-                    srcList.add(lookup.unreflectGetter(field));
+                    srcList.add(lookup.unreflectVarHandle(field));
                     dstList.add(dst);
                 } catch (IllegalAccessException ignored) {}
             }
