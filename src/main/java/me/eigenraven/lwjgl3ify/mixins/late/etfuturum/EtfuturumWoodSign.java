@@ -23,20 +23,31 @@ public abstract class EtfuturumWoodSign extends GuiScreen implements InputEvents
     @Unique
     private static final int LWJGL3IFY$PREEDIT_COLOR = 0xFFE082;
 
-    @Shadow
+    @Shadow(remap = false)
     private TileEntitySign tileSign;
 
-    @Shadow
+    @Shadow(remap = false)
+    private String[] editingText;
+
+    @Shadow(remap = false)
     private int editLine;
 
     @Unique
     private boolean lwjgl3ify$woodSignTextInputBegan = false;
 
     @Unique
+    private String[] lwjgl3ify$getEditingLines() {
+        if (editingText != null && editingText.length >= 4) {
+            return editingText;
+        }
+        return tileSign != null ? tileSign.signText : null;
+    }
+
+    @Unique
     private void lwjgl3ify$updateImeArea() {
         final GuiScreen self = (GuiScreen) (Object) this;
         final int line = Math.max(0, Math.min(3, editLine));
-        TextFieldHandler.setCustomTextInputArea(self.width / 2 - 55, 100 + line * 10, 110, 12, 0);
+        TextFieldHandler.setCustomTextInputArea(self.width / 2 - 55, 84 + line * 10, 110, 12, 0);
     }
 
     @Inject(method = "initGui()V", at = @At("HEAD"))
@@ -103,16 +114,16 @@ public abstract class EtfuturumWoodSign extends GuiScreen implements InputEvents
         if (filtered.length() == 0) {
             return;
         }
-        final String toAppend = filtered.toString();
-        if (tileSign == null || tileSign.signText == null || editLine < 0 || editLine >= tileSign.signText.length) {
+        final String[] signText = lwjgl3ify$getEditingLines();
+        if (signText == null || editLine < 0 || editLine >= signText.length) {
             return;
         }
-        final String[] signText = tileSign.signText;
         final String existing = signText[editLine];
         if (existing == null) {
             return;
         }
-        final int charsToAdd = Math.min(15 - existing.length(), toAppend.length());
+        final String toAppend = filtered.toString();
+        final int charsToAdd = Math.min(90 - existing.length(), toAppend.length());
         if (charsToAdd > 0) {
             signText[editLine] = existing + toAppend.substring(0, charsToAdd);
         }
@@ -134,7 +145,7 @@ public abstract class EtfuturumWoodSign extends GuiScreen implements InputEvents
             return;
         }
         final int line = Math.max(0, Math.min(3, editLine));
-        final int boxY = 100 + line * 10 + 10;
+        final int boxY = 84 + line * 10 + 10;
         final String visible = fontRendererObj.trimStringToWidth(preedit, 124);
         if (visible.isEmpty()) {
             return;
