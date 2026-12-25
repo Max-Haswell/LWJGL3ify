@@ -50,7 +50,8 @@ jobs:
             local tag_name="$1"
             local stripped="${tag_name#v}"
             if [[ "$stripped" =~ ^[0-9]+$ ]]; then
-              echo "${stripped}.0.0"
+              # Keep the mod version identical to the release tag (v20 -> "v20")
+              echo "v${stripped}"
             else
               echo "$stripped"
             fi

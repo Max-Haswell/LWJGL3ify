@@ -27,7 +27,8 @@ jobs:
           RAW="${RAW_TAG#v}"
           TAG="v${RAW}"
           if [[ "$RAW" =~ ^[0-9]+$ ]]; then
-            MOD_VER="${RAW}.0.0"
+            # Keep the mod version identical to the release tag (v20 -> "v20")
+            MOD_VER="v${RAW}"
           else
             MOD_VER="${RAW}"
           fi
