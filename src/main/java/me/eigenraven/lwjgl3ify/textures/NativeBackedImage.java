@@ -11,12 +11,46 @@ import java.nio.channels.ReadableByteChannel;
 
 import org.apache.commons.io.IOUtils;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.sdl.SDLCPUInfo;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.system.Platform;
 import org.lwjgl.util.spng.SPNG;
 import org.lwjgl.util.spng.spng_ihdr;
 
+import me.eigenraven.lwjgl3ify.Lwjgl3ify;
+
 public class NativeBackedImage extends BufferedImage implements AutoCloseable {
+
+    private static volatile Boolean spngCpuSupported = null;
+
+    /**
+     * Checks whether the host CPU supports the SSE4.2 / AVX / AVX2 instructions required by LWJGL's bundled libspng.
+     * Prevents EXCEPTION_ILLEGAL_INSTRUCTION crashes on older x86 CPUs by allowing callers to fall back to ImageIO.
+     */
+    public static boolean isSpngCpuSupported() {
+        Boolean cached = spngCpuSupported;
+        if (cached != null) {
+            return cached;
+        }
+        boolean supported;
+        try {
+            final Platform.Architecture arch = Platform.getArchitecture();
+            if (arch == Platform.Architecture.X64 || arch == Platform.Architecture.X86) {
+                supported = SDLCPUInfo.SDL_HasSSE42() && SDLCPUInfo.SDL_HasAVX() && SDLCPUInfo.SDL_HasAVX2();
+            } else {
+                supported = true;
+            }
+        } catch (Throwable t) {
+            supported = false;
+        }
+        spngCpuSupported = supported;
+        if (!supported) {
+            Lwjgl3ify.LOG.warn(
+                "CPU does not support SSE4.2/AVX/AVX2 required by libspng; falling back to standard ImageIO PNG decoding.");
+        }
+        return supported;
+    }
 
     private final int width;
     private final int height;
@@ -148,6 +182,10 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
     }
 
     public static NativeBackedImage make(InputStream stream) throws IOException {
+        if (!isSpngCpuSupported()) {
+            IOUtils.closeQuietly(stream);
+            throw new IOException("Host CPU lacks SSE4.2/AVX/AVX2 required by libspng");
+        }
         ByteBuffer imgBuf = null;
 
         try {

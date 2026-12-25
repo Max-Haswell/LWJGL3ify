@@ -61,12 +61,25 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
             throw new RuntimeException(e);
         }
         verifyJavaVersion();
+        detectFalseTweaks();
         Launch.classLoader.addClassLoaderExclusion("org.openjdk.nashorn");
         Launch.classLoader.addClassLoaderExclusion("jakarta.xml.bind.");
         Launch.classLoader.addClassLoaderExclusion("org.glassfish.jaxb.");
         Launch.classLoader.addClassLoaderExclusion("com.sun.istack.");
         Launch.classLoader.addTransformerExclusion("org.lwjgl.");
         Launch.classLoader.addTransformerExclusion("org.lwjglx.");
+    }
+
+    private void detectFalseTweaks() {
+        try {
+            if (Launch.classLoader.getResource("mixins.falsetweaks.init.json") != null
+                || Launch.classLoader.getResource("mixins.falsetweaks.early.json") != null
+                || Launch.classLoader.getResource("com/falsepattern/falsetweaks/asm/CoreLoadingPlugin.class") != null) {
+                EarlyConfig.FALSETWEAKS_DETECTED = true;
+                System.out.println(
+                    "[lwjgl3ify] FalseTweaks detected; automatically disabling STB texture stitching/loading mixins to prevent conflicts.");
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override

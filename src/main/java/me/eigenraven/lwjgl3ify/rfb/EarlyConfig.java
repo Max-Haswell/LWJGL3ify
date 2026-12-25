@@ -70,6 +70,9 @@ public class EarlyConfig {
 
     public static final Set<String> EXTENSIBLE_ENUMS = new HashSet<>(Arrays.asList(DEFAULT_EXTENSIBLE_ENUMS));
 
+    /** Set during RFB construction if FalseTweaks is present, so STB texture mixins auto-disable (#256). */
+    public static volatile boolean FALSETWEAKS_DETECTED = false;
+
     public static class ConfigObject {
 
         public String[] extensibleEnums;
