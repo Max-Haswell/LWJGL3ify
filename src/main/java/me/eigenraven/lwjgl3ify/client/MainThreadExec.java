@@ -62,19 +62,22 @@ public class MainThreadExec {
 
     static {
         final AtomicReference<Thread> mainThreadStorage = new AtomicReference<>();
+        // Captured on the calling thread: the main thread must not touch statics of this class while it is still
+        // being initialised here, otherwise both threads deadlock on the class initialisation lock.
+        final ClassLoader initLoader = Thread.currentThread()
+            .getContextClassLoader();
         final AtomicReference<ClassLoader> mainClStorage = new AtomicReference<>();
         // Lambdas cause a deadlock on the class initializer monitor here
         // noinspection Convert2Lambda
-        futureGet(executor.submit(new CallableWithClassLoader<>(new Callable<>() {
+        futureGet(executor.submit(new Callable<>() {
 
             @Override
             public Object call() {
-                final Thread current = Thread.currentThread();
-                mainThreadStorage.set(current);
-                mainClStorage.set(current.getContextClassLoader());
+                mainThreadStorage.set(Thread.currentThread());
+                mainClStorage.set(initLoader);
                 return null;
             }
-        })));
+        }));
         mainThread = Objects.requireNonNull(mainThreadStorage.get());
         mainThreadClassLoader = mainClStorage.get();
     }
