@@ -106,10 +106,11 @@ public class StbStitcher {
 
             maxW = MathHelper.roundUpToPowerOfTwo(maxW);
             maxH = MathHelper.roundUpToPowerOfTwo(maxH);
-            long sideEst = (long) Math.ceil(Math.sqrt((double) sqSize));
+            long paddedSqSize = sqSize + (sqSize >>> 3);
+            long sideEst = (long) Math.ceil(Math.sqrt((double) paddedSqSize));
             int guessedSqSide = MathHelper.roundUpToPowerOfTwo((int) Math.min(65536L, Math.max(16L, sideEst)));
-            int atlasWidth = Math.max(maxW, Math.min(Math.max(guessedSqSide, maxW * 2), limitW));
-            int atlasHeight = Math.max(maxH, Math.min(Math.max(guessedSqSide, maxH * 2), limitH));
+            int atlasWidth = Math.max(maxW, Math.min(Math.max(guessedSqSide, maxW), limitW));
+            int atlasHeight = Math.max(maxH, Math.min(Math.max(guessedSqSide, maxH), limitH));
 
             // Internal node structure needed for STB (reused across atlas growth retries)
             boolean doubleX = true;

@@ -12,6 +12,7 @@ import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -272,7 +273,8 @@ public class Downloader {
 
     private static boolean isValidExistingFile(Path path) {
         try {
-            return Files.isRegularFile(path) && Files.size(path) > 0L;
+            final BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
+            return attrs.isRegularFile() && attrs.size() > 0L;
         } catch (IOException e) {
             return false;
         }
@@ -311,12 +313,15 @@ public class Downloader {
         if (elGav == null || elGav.isEmpty()) {
             return false;
         }
-        try {
-            final GavCoords gav = new GavCoords(elGav);
-            return "lwjgl3ify".equals(gav.mArtifact);
-        } catch (IllegalArgumentException e) {
-            return false;
+        final int firstColon = elGav.indexOf(':');
+        if (firstColon < 0) {
+            return "lwjgl3ify".equals(elGav);
         }
+        final int secondColon = elGav.indexOf(':', firstColon + 1);
+        if (secondColon < 0) {
+            return "lwjgl3ify".equals(elGav.substring(0, firstColon));
+        }
+        return "lwjgl3ify".equals(elGav.substring(firstColon + 1, secondColon));
     }
 
     private static boolean passesRules(final JsonObject library, final String os) {

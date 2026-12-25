@@ -1,6 +1,5 @@
 package me.eigenraven.lwjgl3ify.api;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -60,11 +59,10 @@ public class DisplayEvents {
     }
 
     private static <T> void fire(List<Consumer<T>> listeners, T event) {
-        if (event == null) {
+        if (event == null || listeners.isEmpty()) {
             return;
         }
-        final List<Consumer<T>> snapshot = new ArrayList<>(listeners);
-        for (Consumer<T> listener : snapshot) {
+        for (Consumer<T> listener : listeners) {
             if (listener == null) {
                 continue;
             }

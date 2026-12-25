@@ -258,8 +258,11 @@ public class Lwjgl3ifyEventLoop {
             Lwjgl3ify.LOG.info("[DEBUG-KEY] ns:{} text:<{}>", ns, text);
         }
         InputEvents.injectTextEvent(new InputEvents.TextEvent(text));
-        text.codePoints()
-            .forEach(cp -> Keyboard.addCharEvent(Keyboard.KEY_NONE, cp));
+        for (int i = 0; i < text.length();) {
+            final int cp = text.codePointAt(i);
+            Keyboard.addCharEvent(Keyboard.KEY_NONE, cp);
+            i += Character.charCount(cp);
+        }
     }
 
     private static void handleTextEditingEvent() {

@@ -73,6 +73,7 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
         Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.relauncher.");
         Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.mixins.");
         Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.textures.");
+        Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.api.");
         StartupProfiler.record("RFB onConstruction", startNanos);
     }
 

@@ -60,7 +60,7 @@ public abstract class MixinStitcher {
      */
     @Overwrite
     public List getStichSlots() {
-        ArrayList<TextureAtlasSprite> arraylist = new ArrayList<>();
+        ArrayList<TextureAtlasSprite> arraylist = new ArrayList<>(this.setStitchHolders.size());
 
         for (Stitcher.Holder holder : (Set<Stitcher.Holder>) this.setStitchHolders) {
             arraylist.add(holder.getAtlasSprite());

@@ -19,7 +19,7 @@ public abstract class ObjectHolderRegistry {
         require = 1)
     public int getFieldModifiersProxy(Field f) {
         int mods = f.getModifiers();
-        if (f.isAnnotationPresent(WasFinalObjectHolder.class)) {
+        if ((mods & Modifier.STATIC) != 0 && f.isAnnotationPresent(WasFinalObjectHolder.class)) {
             mods |= Modifier.FINAL;
         }
         return mods;

@@ -1,7 +1,10 @@
 package org.lwjglx.opengl;
 
 import java.lang.reflect.Field;
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.lwjgl.opengl.GL;
@@ -10,6 +13,34 @@ import org.lwjgl.opengl.GLCapabilities;
 import me.eigenraven.lwjgl3ify.api.GLCapabilitiesOverride;
 
 public class ContextCapabilities {
+
+    private static final Field[] GL_CAP_FIELDS;
+    private static final Field[] OUR_CAP_FIELDS;
+    private static final Map<String, Field> OUR_FIELDS_BY_NAME;
+
+    static {
+        final Map<String, Field> ours = new HashMap<>();
+        for (Field field : ContextCapabilities.class.getFields()) {
+            if (field.getType() == boolean.class) {
+                ours.put(field.getName(), field);
+            }
+        }
+        OUR_FIELDS_BY_NAME = ours;
+        final List<Field> srcList = new ArrayList<>();
+        final List<Field> dstList = new ArrayList<>();
+        for (Field field : GLCapabilities.class.getFields()) {
+            if (field.getType() != boolean.class) continue;
+            final String name = field.getName();
+            if (!name.startsWith("GL_") && !name.startsWith("OpenGL")) continue;
+            final Field dst = ours.get(name);
+            if (dst != null) {
+                srcList.add(field);
+                dstList.add(dst);
+            }
+        }
+        GL_CAP_FIELDS = srcList.toArray(new Field[0]);
+        OUR_CAP_FIELDS = dstList.toArray(new Field[0]);
+    }
 
     public ContextCapabilities() {
         GLCapabilities cap = null;
@@ -20,25 +51,26 @@ public class ContextCapabilities {
                 cap = null;
             }
         }
-        final Set<String> enabled;
         if (cap != null) {
-            enabled = new HashSet<>();
-            for (Field field : GLCapabilities.class.getFields()) {
-                final String name = field.getName();
-                if (!name.startsWith("GL_") && !name.startsWith("OpenGL")) continue;
+            for (int i = 0; i < GL_CAP_FIELDS.length; i++) {
                 try {
-                    if (field.getBoolean(cap)) enabled.add(name);
+                    if (GL_CAP_FIELDS[i].getBoolean(cap)) {
+                        OUR_CAP_FIELDS[i].setBoolean(this, true);
+                    }
                 } catch (IllegalAccessException ignored) {}
             }
         } else {
-            enabled = GLCapabilitiesOverride.get();
-        }
-
-        for (String name : enabled) {
-            try {
-                getClass().getField(name)
-                    .setBoolean(this, true);
-            } catch (ReflectiveOperationException ignored) {}
+            final Set<String> enabled = GLCapabilitiesOverride.get();
+            if (!enabled.isEmpty()) {
+                for (String name : enabled) {
+                    final Field dst = OUR_FIELDS_BY_NAME.get(name);
+                    if (dst != null) {
+                        try {
+                            dst.setBoolean(this, true);
+                        } catch (IllegalAccessException ignored) {}
+                    }
+                }
+            }
         }
     }
 

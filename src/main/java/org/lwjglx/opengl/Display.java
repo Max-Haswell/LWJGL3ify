@@ -3,6 +3,7 @@ package org.lwjglx.opengl;
 import static org.lwjgl.sdl.SDLError.*;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_QUIT;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_EXPOSED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_FOCUS_GAINED;
 import static org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_FOCUS_LOST;
@@ -74,7 +75,9 @@ public class Display {
         }
     }
 
-    private static String windowTitle = "Game";
+    private static volatile String windowTitle = "Game";
+    private static volatile String lastAppliedTitle = null;
+    private static volatile float cachedPixelScaleFactor = 1.0f;
 
     public static final ReentrantLock glContextMutex = new ReentrantLock();
 
@@ -361,6 +364,7 @@ public class Display {
 
             updateWindowSizeFromSdl(false);
 
+            lastAppliedTitle = windowTitle;
             displayCreated = true;
 
             lwjgl3ify$updateRawMouseMode(Config.INPUT_RAW_MOUSE);
@@ -470,6 +474,15 @@ public class Display {
         Mouse.poll();
     }
 
+    private static void refreshPixelScaleFactorOnMainThread() {
+        if (sdlWindow != NULL) {
+            final float density = SDL_GetWindowPixelDensity(sdlWindow);
+            if (density > 0.0f) {
+                cachedPixelScaleFactor = density;
+            }
+        }
+    }
+
     private static void updateWindowSizeFromSdl(boolean markResize) {
         try (MemoryStack stack = stackPush()) {
             IntBuffer w = stack.ints(0);
@@ -479,6 +492,7 @@ public class Display {
             displayHeight = h.get(0);
             SDL_GetWindowSizeInPixels(sdlWindow, w, h);
             updateFramebufferSize(w.get(0), h.get(0), markResize);
+            refreshPixelScaleFactorOnMainThread();
         }
     }
 
@@ -546,6 +560,8 @@ public class Display {
 
         drawable = null;
         Keyboard.sdlKeyPressedArray = null;
+        lastAppliedTitle = null;
+        cachedPixelScaleFactor = 1.0f;
         displayCreated = false;
         displayFocused = false;
         displayVisible = true;
@@ -654,12 +670,13 @@ public class Display {
     }
 
     public static synchronized void setTitle(String title) {
-        windowTitle = title != null ? title : "";
-        final String actualTitle = windowTitle;
-        if (isCreated() && sdlWindow != NULL) {
+        final String nextTitle = title != null ? title : "";
+        windowTitle = nextTitle;
+        if (isCreated() && sdlWindow != NULL && !nextTitle.equals(lastAppliedTitle)) {
             MainThreadExec.runOnMainThread(() -> {
                 if (sdlWindow != NULL) {
-                    Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, actualTitle));
+                    Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, nextTitle));
+                    lastAppliedTitle = nextTitle;
                 }
             });
         }
@@ -996,7 +1013,7 @@ public class Display {
         if (!isCreated() || sdlWindow == NULL) {
             return 1.0f;
         }
-        return (float) MainThreadExec.runOnMainThread(() -> sdlWindow != NULL ? SDL_GetWindowPixelDensity(sdlWindow) : 1.0f);
+        return cachedPixelScaleFactor;
     }
 
     public static void setSwapInterval(int value) {
@@ -1130,12 +1147,20 @@ public class Display {
                 }
                 yield true;
             }
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED -> {
+                if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
+                    yield true;
+                }
+                refreshPixelScaleFactorOnMainThread();
+                yield true;
+            }
             case SDL_EVENT_WINDOW_MOVED -> {
                 if (Lwjgl3ifyEventLoop.windowEvent.windowID() != sdlWindowId) {
                     yield true;
                 }
                 displayX = Lwjgl3ifyEventLoop.windowEvent.data1();
                 displayY = Lwjgl3ifyEventLoop.windowEvent.data2();
+                refreshPixelScaleFactorOnMainThread();
                 yield true;
             }
             default -> false;

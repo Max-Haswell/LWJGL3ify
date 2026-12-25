@@ -126,6 +126,7 @@ public class ClientProxy extends CommonProxy {
                 final long window = Display.getWindow();
                 if (window != 0L) {
                     SDLVideo.SDL_SetWindowProgressState(window, SDLVideo.SDL_PROGRESS_STATE_NONE);
+                    progressStateIsNormal = false;
                 }
             });
         }
@@ -142,11 +143,16 @@ public class ClientProxy extends CommonProxy {
         }
     }
 
-    static float lastProgress = -1.0f;
+    static volatile float lastProgress = -1.0f;
+    private static volatile long lastProgressUpdateNanos = 0L;
+    private static volatile boolean progressStateIsNormal = false;
 
     @SuppressWarnings("deprecation")
     public static void onProgressUpdate() {
-        if (!Config.WINDOW_LOADING_PROGRESS || !gameIsLoading.get()) {
+        if (!Config.WINDOW_LOADING_PROGRESS
+            || !gameIsLoading.get()
+            || !Display.isCreated()
+            || Display.getWindow() == 0L) {
             return;
         }
         float newProgress = 0.0f;
@@ -166,14 +172,22 @@ public class ClientProxy extends CommonProxy {
         if (Math.abs(newProgress - lastProgress) < 0.01f) {
             return;
         }
+        final long now = System.nanoTime();
+        if (newProgress < 1.0f && (now - lastProgressUpdateNanos) < 25_000_000L) {
+            return;
+        }
         final float finalNewProgress = newProgress;
+        lastProgress = finalNewProgress;
+        lastProgressUpdateNanos = now;
         MainThreadExec.runOnMainThread(() -> {
             final long window = Display.getWindow();
             if (window != 0L) {
-                SDLVideo.SDL_SetWindowProgressState(window, SDLVideo.SDL_PROGRESS_STATE_NORMAL);
+                if (!progressStateIsNormal) {
+                    SDLVideo.SDL_SetWindowProgressState(window, SDLVideo.SDL_PROGRESS_STATE_NORMAL);
+                    progressStateIsNormal = true;
+                }
                 SDLVideo.SDL_SetWindowProgressValue(window, finalNewProgress);
             }
         });
-        lastProgress = finalNewProgress;
     }
 }

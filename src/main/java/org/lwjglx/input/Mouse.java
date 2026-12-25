@@ -5,7 +5,6 @@ import static org.lwjgl.sdl.SDLMouse.*;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
-import org.apache.commons.lang3.StringUtils;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.sdl.SDLVideo;
 import org.lwjgl.sdl.SDL_MouseMotionEvent;
@@ -491,15 +490,18 @@ public class Mouse {
     }
 
     public static int getButtonIndex(String buttonName) {
-        if (buttonName != null && buttonName.matches("BUTTON[0-9]+")) {
-            try {
-                return Integer.parseInt(StringUtils.removeStart(buttonName, "BUTTON"));
-            } catch (NumberFormatException e) {
-                return -1;
-            }
-        } else {
+        if (buttonName == null || !buttonName.startsWith("BUTTON") || buttonName.length() <= 6) {
             return -1;
         }
+        int value = 0;
+        for (int i = 6; i < buttonName.length(); i++) {
+            final char c = buttonName.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+            value = value * 10 + (c - '0');
+        }
+        return value;
     }
 
     public static String getButtonName(int button) {

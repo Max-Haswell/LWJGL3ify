@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import me.eigenraven.lwjgl3ify.Lwjgl3ify;
+import me.eigenraven.lwjgl3ify.textures.NativeBackedImage;
 
 @Mixin(TextureAtlasSprite.class)
 public class MixinTextureAtlasSprite {
@@ -22,10 +23,11 @@ public class MixinTextureAtlasSprite {
             return;
         }
         for (BufferedImage img : frames) {
-            // Close any NativeBackedImage instances
-            if (img instanceof AutoCloseable) {
+            if (img instanceof NativeBackedImage nativeImg) {
+                nativeImg.close();
+            } else if (img instanceof AutoCloseable closeable) {
                 try {
-                    ((AutoCloseable) img).close();
+                    closeable.close();
                 } catch (Throwable e) {
                     Lwjgl3ify.LOG.error("Failed to close native-backed texture image", e);
                 }
