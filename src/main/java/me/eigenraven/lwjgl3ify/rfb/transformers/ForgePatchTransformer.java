@@ -13,7 +13,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.InstructionAdapter;
+import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnList;
@@ -88,6 +90,21 @@ public class ForgePatchTransformer implements RfbClassTransformer {
         }
     }
 
+    /** java.util.jar.Pack200 was removed in Java 14+, so every reference goes to the bundled redirect. */
+    private static final String PACK200_FROM = "java/util/jar/Pack200";
+    private static final String PACK200_TO = "me/eigenraven/lwjgl3ify/redirects/Pack200";
+
+    private static final Remapper PACK200_REMAPPER = new Remapper() {
+
+        @Override
+        public String map(String internalName) {
+            if (internalName != null && internalName.startsWith(PACK200_FROM)) {
+                return PACK200_TO + internalName.substring(PACK200_FROM.length());
+            }
+            return internalName;
+        }
+    };
+
     private void tfClassPatchManager(@NotNull ClassNodeHandle handle) {
         // Fix an infinite loop if an EOFException happens
         final ClassNode node = handle.getNode();
@@ -102,7 +119,7 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             }
             if (mn.instructions == null || mn.instructions.size() == 0) {
                 logger.error("ClassPatchManager#setup(Side) missing code");
-                return;
+                break;
             }
             for (final AbstractInsnNode insn : mn.instructions) {
                 if (insn.getOpcode() != INVOKEVIRTUAL) {
@@ -124,6 +141,11 @@ public class ForgePatchTransformer implements RfbClassTransformer {
                 minsn.desc = "(Ljava/util/jar/JarInputStream;)Ljava/util/jar/JarEntry;";
             }
         }
+        // Route all java.util.jar.Pack200 references (owners, types, descriptors) to the bundled redirect.
+        // Done here, not only in LwjglRedirectTransformer, so it does not depend on transformer ordering.
+        final ClassNode remapped = new ClassNode(ASM9);
+        node.accept(new ClassRemapper(remapped, PACK200_REMAPPER));
+        handle.setNode(remapped);
     }
 
     private void tfTracingPrintStream(@NotNull ClassNodeHandle handle) {
