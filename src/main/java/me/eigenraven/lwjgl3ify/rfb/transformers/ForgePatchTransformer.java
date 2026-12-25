@@ -4,6 +4,7 @@ import static org.objectweb.asm.Opcodes.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.jar.Manifest;
 
 import org.apache.logging.log4j.LogManager;
@@ -43,16 +44,13 @@ public class ForgePatchTransformer implements RfbClassTransformer {
     public static final String[] PATCHED_CLASSES = new String[] { CLASS_PATCH_MANAGER, TRACING_PRINT_STREAM,
         FML_SECURITY_MANAGER, ENUM_HELPER, PROGRESS_BAR };
 
+    private static final Set<String> PATCHED_CLASS_SET = Set.of(PATCHED_CLASSES);
+
     @Override
     public boolean shouldTransformClass(@NotNull ExtensibleClassLoader classLoader,
         @NotNull RfbClassTransformer.Context context, @Nullable Manifest manifest, @NotNull String className,
         @NotNull ClassNodeHandle classNode) {
-        for (final String toPatch : PATCHED_CLASSES) {
-            if (toPatch.equals(className)) {
-                return true;
-            }
-        }
-        return false;
+        return className.length() >= 25 && PATCHED_CLASS_SET.contains(className);
     }
 
     @Override
@@ -96,7 +94,8 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             logger.error("Class patch manager missing class data");
             return;
         }
-        for (final MethodNode mn : node.methods) {
+        for (int i = 0; i < node.methods.size(); i++) {
+            final MethodNode mn = node.methods.get(i);
             if (!"setup".equals(mn.name)) {
                 continue;
             }
@@ -134,11 +133,13 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             logger.error("Tracing print stream missing class data");
             return;
         }
-        if (node.methods.stream()
-            .anyMatch(m -> "close".equals(m.name) && "()V".equals(m.desc))) {
-            logger.warn("{} already has a close method", TRACING_PRINT_STREAM);
-            // Someone already added a close method
-            return;
+        for (int i = 0; i < node.methods.size(); i++) {
+            final MethodNode m = node.methods.get(i);
+            if ("close".equals(m.name) && "()V".equals(m.desc)) {
+                logger.warn("{} already has a close method", TRACING_PRINT_STREAM);
+                // Someone already added a close method
+                return;
+            }
         }
         final MethodVisitor mv = node.visitMethod(ACC_PUBLIC, "close", "()V", null, null);
         mv.visitInsn(RETURN);
@@ -187,10 +188,14 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             logger.error("FML security manager missing class data");
             return;
         }
-        final MethodNode checkPermission = node.methods.stream()
-            .filter(m -> "checkPermission".equals(m.name) && "(Ljava/security/Permission;)V".equals(m.desc))
-            .findFirst()
-            .orElse(null);
+        MethodNode checkPermission = null;
+        for (int i = 0; i < node.methods.size(); i++) {
+            final MethodNode m = node.methods.get(i);
+            if ("checkPermission".equals(m.name) && "(Ljava/security/Permission;)V".equals(m.desc)) {
+                checkPermission = m;
+                break;
+            }
+        }
         if (checkPermission == null || checkPermission.instructions == null
             || checkPermission.instructions.size() < 5) {
             logger.error("FML security manager missing the checkPermission method");
@@ -229,8 +234,9 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             return;
         }
         final String INTERNAL_TARGET = "me/eigenraven/lwjgl3ify/EnumHelper";
-        final List<MethodNode> newMethods = new ArrayList<>();
-        for (final MethodNode oldMethod : node.methods) {
+        final List<MethodNode> newMethods = new ArrayList<>(node.methods.size());
+        for (int mIdx = 0; mIdx < node.methods.size(); mIdx++) {
+            final MethodNode oldMethod = node.methods.get(mIdx);
             if (oldMethod.instructions == null || "<clinit>".equals(oldMethod.name)) {
                 newMethods.add(oldMethod);
                 continue;
@@ -264,8 +270,6 @@ public class ForgePatchTransformer implements RfbClassTransformer {
     }
 
     private void tfProgressBar(@NotNull ClassNodeHandle handle) {
-        // Add a close() override that does not close the underlying stream
-        // Pack200 tries to close this stream when loading patches.
         final ClassNode node = handle.getNode();
         if (node == null || node.methods == null) {
             logger.error("ProgressBar missing class data");
@@ -274,7 +278,7 @@ public class ForgePatchTransformer implements RfbClassTransformer {
         MethodNode mStep = null;
         for (int i = 0; i < node.methods.size(); i++) {
             final MethodNode m = node.methods.get(i);
-            if (m.name.equals("step") && m.desc.equals("(Ljava/lang/String;)V")) {
+            if ("step".equals(m.name) && "(Ljava/lang/String;)V".equals(m.desc)) {
                 mStep = m;
                 break;
             }

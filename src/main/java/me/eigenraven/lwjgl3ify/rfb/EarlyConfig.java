@@ -84,6 +84,7 @@ public class EarlyConfig {
         if (isLoaded) {
             return;
         }
+        final long startNanos = StartupProfiler.now();
 
         final Path gamePath = RetroFuturaBootstrap.API.gameDirectory();
         if (gamePath == null) {
@@ -96,18 +97,22 @@ public class EarlyConfig {
             .setPrettyPrinting()
             .create();
         ConfigObject cfg = new ConfigObject();
+        boolean existed = false;
+        String existingContents = null;
         if (Files.exists(earlyConfigPath)) {
+            existed = true;
             try {
-                final String earlyConfigContents = new String(
+                existingContents = new String(
                     Files.readAllBytes(earlyConfigPath),
                     StandardCharsets.UTF_8);
-                ConfigObject parsedConfig = gson.fromJson(earlyConfigContents, ConfigObject.class);
+                ConfigObject parsedConfig = gson.fromJson(existingContents, ConfigObject.class);
                 if (Objects.nonNull(parsedConfig)) {
                     cfg = parsedConfig;
                 }
             } catch (IOException | JsonParseException e) {
                 System.err.println("[lwjgl3ify] Warning: Failed to read " + earlyConfigPath + ", using defaults: " + e.getMessage());
                 cfg = new ConfigObject();
+                existingContents = null;
             }
         }
 
@@ -123,12 +128,16 @@ public class EarlyConfig {
         }
         cfg.extensibleEnums = EXTENSIBLE_ENUMS.toArray(new String[0]);
 
-        saveAtomic(earlyConfigPath, gson, cfg);
+        // Avoid rewriting the config file and atomic rename on every boot when nothing changed
+        final String serialized = gson.toJson(cfg);
+        if (!existed || existingContents == null || !existingContents.equals(serialized)) {
+            saveAtomic(earlyConfigPath, serialized);
+        }
         isLoaded = true;
+        StartupProfiler.record("EarlyConfig.load", startNanos);
     }
 
-    private static void saveAtomic(Path earlyConfigPath, Gson gson, ConfigObject cfg) {
-        final String jsonCfg = gson.toJson(cfg);
+    private static void saveAtomic(Path earlyConfigPath, String jsonCfg) {
         final Path tmpPath = earlyConfigPath.resolveSibling(earlyConfigPath.getFileName().toString() + ".tmp");
         try {
             Files.createDirectories(earlyConfigPath.getParent());

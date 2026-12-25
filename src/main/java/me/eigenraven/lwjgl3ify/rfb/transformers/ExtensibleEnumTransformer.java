@@ -3,7 +3,6 @@ package me.eigenraven.lwjgl3ify.rfb.transformers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.jar.Manifest;
-import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.logging.log4j.LogManager;
@@ -15,13 +14,15 @@ import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.InstructionAdapter;
-import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
+import com.gtnewhorizons.retrofuturabootstrap.api.BytePatternMatcher;
+import com.gtnewhorizons.retrofuturabootstrap.api.ClassHeaderMetadata;
 import com.gtnewhorizons.retrofuturabootstrap.api.ClassNodeHandle;
 import com.gtnewhorizons.retrofuturabootstrap.api.ExtensibleClassLoader;
+import com.gtnewhorizons.retrofuturabootstrap.api.FastClassAccessor;
 import com.gtnewhorizons.retrofuturabootstrap.api.RfbClassTransformer;
 
 import me.eigenraven.lwjgl3ify.IExtensibleEnum;
@@ -48,6 +49,11 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
     private final String EQUALS_DESC = Type.getMethodDescriptor(Type.BOOLEAN_TYPE, STRING);
     public static final String CREATE_METHOD_NAME = "dynamicCreate";
 
+    private static final String MARKER_IFACE_INTERNAL = "me/eigenraven/lwjgl3ify/IExtensibleEnum";
+    private static final BytePatternMatcher MARKER_ANNOTATION_MATCHER = new BytePatternMatcher(
+        Type.getDescriptor(MakeEnumExtensible.class),
+        BytePatternMatcher.Mode.Equals);
+
     @Pattern("[a-z0-9-]+")
     @Override
     public @NotNull String id() {
@@ -58,8 +64,28 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
     public boolean shouldTransformClass(@NotNull ExtensibleClassLoader extensibleClassLoader,
         @NotNull RfbClassTransformer.Context context, @Nullable Manifest manifest, @NotNull String className,
         @NotNull ClassNodeHandle classNodeHandle) {
-        return classNodeHandle.getFastAccessor() != null && classNodeHandle.getFastAccessor()
-            .isEnum();
+        if (context == RfbClassTransformer.Context.LCL_NO_TRANSFORMS) {
+            return false;
+        }
+        final FastClassAccessor accessor = classNodeHandle.getFastAccessor();
+        if (accessor == null || !accessor.isEnum()) {
+            return false;
+        }
+        // Only trigger ASM parsing when this enum actually needs extensible-enum transformation
+        if (EarlyConfig.EXTENSIBLE_ENUMS.contains(className)) {
+            return true;
+        }
+        final List<String> interfaces = accessor.binaryInterfaceNames();
+        if (interfaces != null && !interfaces.isEmpty() && interfaces.contains(MARKER_IFACE_INTERNAL)) {
+            return true;
+        }
+        if (classNodeHandle.isOriginal()) {
+            final ClassHeaderMetadata metadata = classNodeHandle.getOriginalMetadata();
+            final byte[] originalBytes = classNodeHandle.getOriginalBytes();
+            return metadata != null && originalBytes != null
+                && metadata.matchesBytes(originalBytes, MARKER_ANNOTATION_MATCHER);
+        }
+        return true;
     }
 
     @Override
@@ -72,39 +98,49 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
             return false;
         }
 
+        final String markerIfaceName = MARKER_IFACE.getInternalName();
         if (EarlyConfig.EXTENSIBLE_ENUMS.contains(className)) {
             if (classNode.interfaces == null) {
                 classNode.interfaces = new ArrayList<>(1);
             }
-            if (!classNode.interfaces.contains(MARKER_IFACE.getInternalName())) {
-                classNode.interfaces.add(MARKER_IFACE.getInternalName());
+            if (!classNode.interfaces.contains(markerIfaceName)) {
+                classNode.interfaces.add(markerIfaceName);
                 transformed = true;
             }
         }
 
         if (classNode.methods == null || classNode.fields == null) {
-            return false;
+            return transformed;
         }
-        final Type classType = Type.getObjectType(className.replace('.', '/'));
-        Type array = Type.getType("[" + classType.getDescriptor());
+        final String classInternalName = className.replace('.', '/');
+        final Type classType = Type.getObjectType(classInternalName);
+        final Type array = Type.getType("[" + classType.getDescriptor());
+        final String arrayDesc = array.getDescriptor();
         final int flags = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC;
 
-        final FieldNode values = classNode.fields.stream()
-            .filter(f -> f.desc.contentEquals(array.getDescriptor()) && ((f.access & flags) == flags))
-            .findFirst()
-            .orElse(
-                classNode.fields.stream()
-                    .filter(f -> f.desc.contentEquals(array.getDescriptor()) && f.name.equals("$VALUES"))
-                    .findFirst()
-                    .orElse(null));
+        FieldNode values = null;
+        FieldNode dollarValues = null;
+        for (int i = 0; i < classNode.fields.size(); i++) {
+            final FieldNode f = classNode.fields.get(i);
+            if (f.desc.contentEquals(arrayDesc)) {
+                if (values == null && (f.access & flags) == flags) {
+                    values = f;
+                } else if (dollarValues == null && "$VALUES".equals(f.name)) {
+                    dollarValues = f;
+                }
+            }
+        }
+        if (values == null) {
+            values = dollarValues;
+        }
 
-        boolean process = false;
-        if (classNode.interfaces.contains(MARKER_IFACE.getInternalName())) {
-            process = true;
-        } else if (classNode.visibleAnnotations != null && !classNode.visibleAnnotations.isEmpty()) {
-            for (AnnotationNode annotation : classNode.visibleAnnotations) {
-                if (annotation.desc.equals(MARKER_ANNOTATION.getDescriptor())) {
+        boolean process = classNode.interfaces != null && classNode.interfaces.contains(markerIfaceName);
+        if (!process && classNode.visibleAnnotations != null && !classNode.visibleAnnotations.isEmpty()) {
+            final String markerAnnDesc = MARKER_ANNOTATION.getDescriptor();
+            for (int i = 0; i < classNode.visibleAnnotations.size(); i++) {
+                if (markerAnnDesc.equals(classNode.visibleAnnotations.get(i).desc)) {
                     process = true;
+                    break;
                 }
             }
         }
@@ -112,35 +148,42 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
             return transformed;
         }
 
-        if (classNode.methods.stream().anyMatch(m -> CREATE_METHOD_NAME.equals(m.name))) {
-            return transformed;
+        for (int i = 0; i < classNode.methods.size(); i++) {
+            if (CREATE_METHOD_NAME.equals(classNode.methods.get(i).name)) {
+                return transformed;
+            }
         }
 
         classNodeHandle.computeMaxs();
         classNodeHandle.computeFrames();
 
-        List<MethodNode> constructors = classNode.methods.stream()
-            .filter(m -> m.name.equals("<init>"))
-            .collect(Collectors.toList());
+        List<MethodNode> constructors = new ArrayList<>(2);
+        for (int i = 0; i < classNode.methods.size(); i++) {
+            final MethodNode m = classNode.methods.get(i);
+            if ("<init>".equals(m.name)) {
+                constructors.add(m);
+            }
+        }
 
         // Static methods named "create" with first argument as a string
-        List<MethodNode> candidates = constructors.stream()
-            .filter(ctor -> Type.getMethodType(ctor.desc).getArgumentTypes().length >= 2)
-            .map(ctor -> {
-                final String[] exceptions = ctor.exceptions == null ? null : ctor.exceptions.toArray(new String[0]);
-                final Type ctorDesc = Type.getMethodType(ctor.desc);
-                final Type creatorDesc = Type
-                    .getMethodType(classType, ArrayUtils.remove(ctorDesc.getArgumentTypes(), 1));
-                final MethodNode creator = new MethodNode(
-                    ctor.access,
-                    CREATE_METHOD_NAME,
-                    creatorDesc.getDescriptor(),
-                    null,
-                    exceptions);
-                creator.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
-                return creator;
-            })
-            .collect(Collectors.toList());
+        List<MethodNode> candidates = new ArrayList<>(constructors.size());
+        for (int i = 0; i < constructors.size(); i++) {
+            final MethodNode ctor = constructors.get(i);
+            final Type ctorDesc = Type.getMethodType(ctor.desc);
+            final Type[] ctorArgs = ctorDesc.getArgumentTypes();
+            if (ctorArgs.length < 2) {
+                continue;
+            }
+            final String[] exceptions = ctor.exceptions == null ? null : ctor.exceptions.toArray(new String[0]);
+            final Type creatorDesc = Type.getMethodType(classType, ArrayUtils.remove(ctorArgs, 1));
+            final MethodNode creator = new MethodNode(
+                Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+                CREATE_METHOD_NAME,
+                creatorDesc.getDescriptor(),
+                null,
+                exceptions);
+            candidates.add(creator);
+        }
 
         if (candidates.isEmpty()) {
             throw new IllegalStateException(
@@ -149,7 +192,8 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
 
         classNode.methods.addAll(candidates);
 
-        candidates.forEach(mtd -> {
+        for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
+            final MethodNode mtd = candidates.get(cIdx);
             Type[] args = Type.getArgumentTypes(mtd.desc);
             if (args.length == 0 || !args[0].equals(STRING)) {
                 if (LOGGER.isErrorEnabled()) {
@@ -193,10 +237,14 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
 
             String desc = Type.getMethodDescriptor(Type.VOID_TYPE, ctrArgs);
 
-            MethodNode ctr = classNode.methods.stream()
-                .filter(m -> m.name.equals("<init>") && m.desc.equals(desc))
-                .findFirst()
-                .orElse(null);
+            MethodNode ctr = null;
+            for (int i = 0; i < classNode.methods.size(); i++) {
+                final MethodNode m = classNode.methods.get(i);
+                if ("<init>".equals(m.name) && m.desc.equals(desc)) {
+                    ctr = m;
+                    break;
+                }
+            }
             if (ctr == null) {
                 if (LOGGER.isErrorEnabled()) {
                     StringBuilder sb = new StringBuilder();
@@ -210,12 +258,14 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                     sb.append("  Target: ")
                         .append(desc)
                         .append("\n");
-                    classNode.methods.stream()
-                        .filter(m -> m.name.equals("<init>"))
-                        .forEach(
-                            m -> sb.append("        : ")
+                    for (int i = 0; i < classNode.methods.size(); i++) {
+                        final MethodNode m = classNode.methods.get(i);
+                        if ("<init>".equals(m.name)) {
+                            sb.append("        : ")
                                 .append(m.desc)
-                                .append("\n"));
+                                .append("\n");
+                        }
+                    }
                     LOGGER.error(sb.toString());
                 }
                 throw new IllegalStateException("Enum has create method with no matching constructor: " + desc);
@@ -225,14 +275,16 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                 if (LOGGER.isErrorEnabled()) {
                     StringBuilder sb = new StringBuilder();
                     sb.append("Enum has create method but we could not find $VALUES. Found:\n");
-                    classNode.fields.stream()
-                        .filter(f -> (f.access & Opcodes.ACC_STATIC) != 0)
-                        .forEach(
-                            m -> sb.append("  ")
-                                .append(m.name)
+                    for (int i = 0; i < classNode.fields.size(); i++) {
+                        final FieldNode f = classNode.fields.get(i);
+                        if ((f.access & Opcodes.ACC_STATIC) != 0) {
+                            sb.append("  ")
+                                .append(f.name)
                                 .append(" ")
-                                .append(m.desc)
-                                .append("\n"));
+                                .append(f.desc)
+                                .append("\n");
+                        }
+                    }
                     LOGGER.error(sb.toString());
                 }
                 throw new IllegalStateException("Enum has create method but we could not find $VALUES");
@@ -270,7 +322,7 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                 ins.goTo(for_condition);
                 // if (!VALUES[x].name().equalsIgnoreCase(name)) goto for_inc
                 ins.mark(for_start);
-                ins.getstatic(classType.getInternalName(), values.name, values.desc);
+                ins.getstatic(classInternalName, values.name, values.desc);
                 ins.load(vars, Type.INT_TYPE);
                 ins.aload(array);
                 ins.invokevirtual(ENUM.getInternalName(), "name", NAME_DESC, false);
@@ -278,7 +330,7 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                 ins.invokevirtual(STRING.getInternalName(), "equalsIgnoreCase", EQUALS_DESC, false);
                 ins.ifeq(for_inc);
                 // return VALUES[x];
-                ins.getstatic(classType.getInternalName(), values.name, values.desc);
+                ins.getstatic(classInternalName, values.name, values.desc);
                 ins.load(vars, Type.INT_TYPE);
                 ins.aload(array);
                 ins.areturn(classType);
@@ -288,7 +340,7 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                 // if (x < VALUES.length) goto for_start
                 ins.mark(for_condition);
                 ins.load(vars, Type.INT_TYPE);
-                ins.getstatic(classType.getInternalName(), values.name, values.desc);
+                ins.getstatic(classInternalName, values.name, values.desc);
                 ins.arraylength();
                 ins.ificmplt(for_start);
             }
@@ -299,32 +351,32 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                 ins.anew(classType);
                 ins.dup();
                 ins.load(0, STRING);
-                ins.getstatic(classType.getInternalName(), values.name, values.desc);
+                ins.getstatic(classInternalName, values.name, values.desc);
                 ins.arraylength();
                 int idx = 1;
                 for (int x = 1; x < args.length; x++) {
                     ins.load(idx, args[x]);
                     idx += args[x].getSize();
                 }
-                ins.invokespecial(classType.getInternalName(), "<init>", desc, false);
+                ins.invokespecial(classInternalName, "<init>", desc, false);
                 ins.store(vars, classType);
                 // VALUES = ArrayUtils.add(VALUES, ret)
-                ins.getstatic(classType.getInternalName(), values.name, values.desc);
+                ins.getstatic(classInternalName, values.name, values.desc);
                 ins.load(vars, classType);
                 ins.invokestatic(ARRAY_UTILS.getInternalName(), "add", ADD_DESC, false);
                 ins.checkcast(array);
-                ins.putstatic(classType.getInternalName(), values.name, values.desc);
+                ins.putstatic(classInternalName, values.name, values.desc);
                 // EnumHelper.cleanEnumCache(ThisType.class)
                 ins.visitLdcInsn(classType);
                 ins.invokestatic(UNSAFE_HACKS.getInternalName(), "cleanEnumCache", CLEAN_DESC, false);
                 // init ret
                 ins.load(vars, classType);
-                ins.invokeinterface(MARKER_IFACE.getInternalName(), "init", "()V");
+                ins.invokeinterface(markerIfaceName, "init", "()V");
                 // return ret
                 ins.load(vars, classType);
                 ins.areturn(classType);
             }
-        });
+        }
 
         return true;
     }

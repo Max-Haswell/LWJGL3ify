@@ -34,6 +34,7 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
 
     @Override
     public void onConstruction(@NotNull PluginContext ctx) {
+        final long startNanos = StartupProfiler.now();
         final String pendingArgFile = System.getProperty("lwjgl3ify.relaunchArgFile");
         if (pendingArgFile != null && !pendingArgFile.isEmpty()) {
             System.clearProperty("lwjgl3ify.relaunchArgFile");
@@ -68,24 +69,33 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
         Launch.classLoader.addClassLoaderExclusion("com.sun.istack.");
         Launch.classLoader.addTransformerExclusion("org.lwjgl.");
         Launch.classLoader.addTransformerExclusion("org.lwjglx.");
+        Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.rfb.");
+        Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.relauncher.");
+        Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.mixins.");
+        Launch.classLoader.addTransformerExclusion("me.eigenraven.lwjgl3ify.textures.");
+        StartupProfiler.record("RFB onConstruction", startNanos);
     }
 
     private void detectFalseTweaks() {
+        final long startNanos = StartupProfiler.now();
         try {
-            if (Launch.classLoader.getResource("mixins.falsetweaks.init.json") != null
-                || Launch.classLoader.getResource("mixins.falsetweaks.early.json") != null
-                || Launch.classLoader.getResource("com/falsepattern/falsetweaks/asm/CoreLoadingPlugin.class") != null) {
+            if (Launch.classLoader.getResource("com/falsepattern/falsetweaks/asm/CoreLoadingPlugin.class") != null
+                || Launch.classLoader.getResource("mixins.falsetweaks.init.json") != null) {
                 EarlyConfig.FALSETWEAKS_DETECTED = true;
                 System.out.println(
                     "[lwjgl3ify] FalseTweaks detected; automatically disabling STB texture stitching/loading mixins to prevent conflicts.");
             }
         } catch (Throwable ignored) {}
+        StartupProfiler.record("RFB detectFalseTweaks", startNanos);
     }
 
     @Override
     public @NotNull RfbClassTransformer @Nullable [] makeTransformers() {
-        return new RfbClassTransformer[] { new LwjglRedirectTransformer(), new ExtensibleEnumTransformer(),
-            new UnfinalizeObjectHoldersTransformer(), new ForgePatchTransformer() };
+        final long startNanos = StartupProfiler.now();
+        final RfbClassTransformer[] transformers = new RfbClassTransformer[] { new LwjglRedirectTransformer(),
+            new ExtensibleEnumTransformer(), new UnfinalizeObjectHoldersTransformer(), new ForgePatchTransformer() };
+        StartupProfiler.record("RFB makeTransformers", startNanos);
+        return transformers;
     }
 
     private static int parseMajorVersion(String versionStr) {
