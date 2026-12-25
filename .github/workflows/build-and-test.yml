@@ -70,7 +70,7 @@ jobs:
               tail -n 120 /tmp/build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            python3 -c "import re; lines=open('/tmp/build.log',errors='replace').read().replace('\r','').splitlines(); out=[re.sub(r'\x1b\[[0-9;]*[A-Za-z]','',l).strip()[:400] for l in lines if re.search(r'error:|cannot find symbol|location:|symbol:|What went wrong:|FAILURE:|^> |Execution failed|Compilation failed',l) and l.strip()]; [print('::error::'+s.replace('%','%25')) for s in out[:50]]"
+            python3 -c "import re; lines=[re.sub(r'\x1b\[[0-9;]*[A-Za-z]','',l).replace('\r','') for l in open('/tmp/build.log',errors='replace')]; out=[]; [(out.extend([lines[j].strip()[:300] for j in range(i, min(len(lines), i+4)) if lines[j].strip()])) for i,l in enumerate(lines) if 'error:' in l or 'What went wrong:' in l or 'Execution failed' in l]; [print('::error::'+s.replace('%','%25')) for s in out[:25]]"
             exit 1
           }
 
