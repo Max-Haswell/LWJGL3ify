@@ -115,6 +115,11 @@ public class InputEvents {
     private static volatile KeyboardListener[] listenerSnapshot = EMPTY_LISTENERS;
     private static volatile WeakReference<KeyboardListener>[] weakListenerSnapshot = new WeakReference[0];
 
+    /** Fast check for whether any global strong or weak keyboard listeners are registered. */
+    public static boolean hasKeyboardListeners() {
+        return listenerSnapshot.length > 0 || weakListenerSnapshot.length > 0;
+    }
+
     private static void rebuildSnapshots() {
         listenerSnapshot = keyboardListeners.toArray(EMPTY_LISTENERS);
         @SuppressWarnings("unchecked")

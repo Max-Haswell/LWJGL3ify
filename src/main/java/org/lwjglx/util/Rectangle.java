@@ -344,10 +344,14 @@ public final class Rectangle implements ReadableRectangle, WritableRectangle, Se
      *         <code>Rectangle</code>.
      */
     public WritableRectangle union(ReadableRectangle r, WritableRectangle dest) {
-        int x1 = Math.min(x, r.getX());
-        int x2 = Math.max(x + width, r.getX() + r.getWidth());
-        int y1 = Math.min(y, r.getY());
-        int y2 = Math.max(y + height, r.getY() + r.getHeight());
+        final int rx = r.getX();
+        final int ry = r.getY();
+        final int rw = r.getWidth();
+        final int rh = r.getHeight();
+        int x1 = Math.min(x, rx);
+        int x2 = Math.max(x + width, rx + rw);
+        int y1 = Math.min(y, ry);
+        int y2 = Math.max(y + height, ry + rh);
         dest.setBounds(x1, y1, x2 - x1, y2 - y1);
         return dest;
     }
@@ -400,10 +404,14 @@ public final class Rectangle implements ReadableRectangle, WritableRectangle, Se
      * @param r the specified <code>Rectangle</code>
      */
     public void add(ReadableRectangle r) {
-        int x1 = Math.min(x, r.getX());
-        int x2 = Math.max(x + width, r.getX() + r.getWidth());
-        int y1 = Math.min(y, r.getY());
-        int y2 = Math.max(y + height, r.getY() + r.getHeight());
+        final int rx = r.getX();
+        final int ry = r.getY();
+        final int rw = r.getWidth();
+        final int rh = r.getHeight();
+        int x1 = Math.min(x, rx);
+        int x2 = Math.max(x + width, rx + rw);
+        int y1 = Math.min(y, ry);
+        int y2 = Math.max(y + height, ry + rh);
         x = x1;
         y = y1;
         width = x2 - x1;
@@ -455,6 +463,9 @@ public final class Rectangle implements ReadableRectangle, WritableRectangle, Se
      * @return <code>true</code> if the objects are equal; <code>false</code> otherwise.
      */
     public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
         if (obj instanceof Rectangle r) {
             return ((x == r.x) && (y == r.y) && (width == r.width) && (height == r.height));
         }

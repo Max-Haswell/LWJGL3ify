@@ -202,11 +202,17 @@ public final class Color implements ReadableColor, Serializable, WritableColor {
      * Equals
      */
     public boolean equals(Object o) {
-        return (o != null) && (o instanceof ReadableColor)
-            && (((ReadableColor) o).getRed() == this.getRed())
-            && (((ReadableColor) o).getGreen() == this.getGreen())
-            && (((ReadableColor) o).getBlue() == this.getBlue())
-            && (((ReadableColor) o).getAlpha() == this.getAlpha());
+        if (this == o) {
+            return true;
+        }
+        if (o instanceof Color other) {
+            return this.red == other.red && this.green == other.green && this.blue == other.blue && this.alpha == other.alpha;
+        }
+        if (o instanceof ReadableColor other) {
+            return other.getRed() == (this.red & 0xFF) && other.getGreen() == (this.green & 0xFF)
+                && other.getBlue() == (this.blue & 0xFF) && other.getAlpha() == (this.alpha & 0xFF);
+        }
+        return false;
     }
 
     /**
@@ -405,7 +411,8 @@ public final class Color implements ReadableColor, Serializable, WritableColor {
         if (saturation == 0.0F) {
             red = green = blue = (byte) (brightness * 255F + 0.5F);
         } else {
-            float f3 = (hue - (float) Math.floor(hue)) * 6F;
+            final float wrappedHue = (hue >= 0.0F && hue < 1.0F) ? hue : (hue - (float) Math.floor(hue));
+            float f3 = wrappedHue * 6F;
             float f4 = f3 - (float) Math.floor(f3);
             float f5 = brightness * (1.0F - saturation);
             float f6 = brightness * (1.0F - saturation * f4);

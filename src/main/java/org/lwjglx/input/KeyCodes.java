@@ -64,14 +64,17 @@ public class KeyCodes {
         };
     }
 
+    private static final int[] LWJGL_TO_SDL_MOD_MASK = new int[256];
+
+    static {
+        for (int i = 0; i < LWJGL_TO_SDL_MOD_MASK.length; i++) {
+            LWJGL_TO_SDL_MOD_MASK[i] = computeLwjglModifierToSdlModMask(i);
+        }
+    }
+
     public static boolean isLwjglModifier(int lwjglKeyCode) {
-        return switch (lwjglKeyCode) {
-            case Keyboard.KEY_LCONTROL, Keyboard.KEY_RCONTROL,
-                Keyboard.KEY_LSHIFT, Keyboard.KEY_RSHIFT,
-                Keyboard.KEY_LMENU, Keyboard.KEY_RMENU,
-                Keyboard.KEY_LMETA, Keyboard.KEY_RMETA -> true;
-            default -> false;
-        };
+        return lwjglKeyCode >= 0 && lwjglKeyCode < LWJGL_TO_SDL_MOD_MASK.length
+            && LWJGL_TO_SDL_MOD_MASK[lwjglKeyCode] != SDL_KMOD_NONE;
     }
 
     public static int sdlKeycodeToSdlModMask(int sdlKeycode) {
@@ -89,6 +92,11 @@ public class KeyCodes {
     }
 
     public static int lwjglModifierToSdlModMask(int lwjglKeyCode) {
+        return lwjglKeyCode >= 0 && lwjglKeyCode < LWJGL_TO_SDL_MOD_MASK.length ? LWJGL_TO_SDL_MOD_MASK[lwjglKeyCode]
+            : SDL_KMOD_NONE;
+    }
+
+    private static int computeLwjglModifierToSdlModMask(int lwjglKeyCode) {
         return switch (lwjglKeyCode) {
             case Keyboard.KEY_LCONTROL -> SDL_KMOD_LCTRL;
             case Keyboard.KEY_RCONTROL -> SDL_KMOD_RCTRL;
@@ -244,7 +252,22 @@ public class KeyCodes {
         };
     }
 
+    private static final int[] SDL_SCANCODE_TO_LWJGL = new int[SDL_SCANCODE_COUNT];
+
+    static {
+        for (int i = 0; i < SDL_SCANCODE_TO_LWJGL.length; i++) {
+            SDL_SCANCODE_TO_LWJGL[i] = computeSdlScancodeToLwjgl(i);
+        }
+    }
+
     public static int sdlScancodeToLwjgl(int sdlScancode) {
+        if (sdlScancode >= 0 && sdlScancode < SDL_SCANCODE_TO_LWJGL.length) {
+            return SDL_SCANCODE_TO_LWJGL[sdlScancode];
+        }
+        return sdlScancode == -1 ? Keyboard.KEY_UNLABELED : Keyboard.KEY_NONE;
+    }
+
+    private static int computeSdlScancodeToLwjgl(int sdlScancode) {
         return switch (sdlScancode) {
             case SDL_SCANCODE_UNKNOWN, -1 -> Keyboard.KEY_UNLABELED;
             case SDL_SCANCODE_ESCAPE -> Keyboard.KEY_ESCAPE;
@@ -387,7 +410,20 @@ public class KeyCodes {
         };
     }
 
+    private static final int[] LWJGL_TO_SDL_KEYCODE = new int[256];
+
+    static {
+        for (int i = 0; i < LWJGL_TO_SDL_KEYCODE.length; i++) {
+            LWJGL_TO_SDL_KEYCODE[i] = computeLwjglToSdlKeycode(i);
+        }
+    }
+
     public static int lwjglToSdlKeycode(int lwjglKeyCode) {
+        return lwjglKeyCode >= 0 && lwjglKeyCode < LWJGL_TO_SDL_KEYCODE.length ? LWJGL_TO_SDL_KEYCODE[lwjglKeyCode]
+            : SDLK_UNKNOWN;
+    }
+
+    private static int computeLwjglToSdlKeycode(int lwjglKeyCode) {
         return switch (lwjglKeyCode) {
             case Keyboard.KEY_NONE -> SDLK_UNKNOWN;
             case Keyboard.KEY_ESCAPE -> SDLK_ESCAPE;

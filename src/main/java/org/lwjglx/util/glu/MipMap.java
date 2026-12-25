@@ -110,8 +110,9 @@ public class MipMap extends Util {
         glPixelStorei(GL_PACK_SKIP_ROWS, 0);
         glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
 
-        ByteBuffer image = memAlloc((w + 4) * h * bpp);
-        ByteBuffer newImage = memAlloc((w + 4) * h * bpp);
+        final int allocSize = (w + 4) * h * bpp;
+        ByteBuffer image = memAlloc(allocSize);
+        ByteBuffer newImage = null;
         int retVal = 0;
         try {
             if (w != width || h != height) {
@@ -129,6 +130,10 @@ public class MipMap extends Util {
                 glTexImage2D(target, level, components, w, h, 0, format, type, image);
 
                 if (w == 1 && h == 1) break;
+
+                if (newImage == null) {
+                    newImage = memAlloc(allocSize);
+                }
 
                 final int newW = (w < 2) ? 1 : w >> 1;
                 final int newH = (h < 2) ? 1 : h >> 1;
@@ -152,7 +157,9 @@ public class MipMap extends Util {
             // Restore original glPixelStore state and free native buffers even on exception
             pss.save();
             memFree(image);
-            memFree(newImage);
+            if (newImage != null) {
+                memFree(newImage);
+            }
         }
 
         return retVal;

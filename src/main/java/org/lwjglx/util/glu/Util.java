@@ -18,10 +18,6 @@ package org.lwjglx.util.glu;
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL12.*;
 
-import java.nio.IntBuffer;
-
-import org.lwjglx.BufferUtils;
-
 /**
  * Util.java
  * <p/>
@@ -31,11 +27,6 @@ import org.lwjglx.BufferUtils;
  * @author Erik Duijs
  */
 public class Util {
-
-    /**
-     * temp IntBuffer of one for getting an int from some GL functions
-     */
-    private static IntBuffer scratch = BufferUtils.createIntBuffer(16);
 
     /**
      * Return ceiling of integer division

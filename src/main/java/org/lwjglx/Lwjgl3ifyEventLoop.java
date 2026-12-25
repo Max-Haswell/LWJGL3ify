@@ -13,6 +13,9 @@ import static org.lwjgl.sdl.SDLScancode.*;
 import static org.lwjgl.sdl.SDLVideo.*;
 import static org.lwjgl.system.MemoryUtil.*;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
+
 import org.lwjgl.sdl.SDL_Event;
 import org.lwjgl.sdl.SDL_KeyboardEvent;
 import org.lwjgl.sdl.SDL_MouseButtonEvent;
@@ -59,30 +62,46 @@ public class Lwjgl3ifyEventLoop {
             throw new IllegalStateException("SDL Event pump called from a non-main thread " + Thread.currentThread());
         }
         SDL_PumpEvents();
+        final long eventAddr = event.address();
+        final long evSize = event.sizeof();
         int peepedEvents = 0;
         while ((peepedEvents = SDL_PeepEvents(eventPeepArray, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST)) > 0) {
+            long batchNanoTime = 0L;
             for (int i = 0; i < peepedEvents; i++) {
-                memCopy(eventPeepArray.address(i), event.address(), event.sizeof());
-                final int eventType = event.type();
-                if ((eventType == SDL_EVENT_QUIT
-                    || (eventType >= SDL_EVENT_WINDOW_FIRST && eventType <= SDL_EVENT_WINDOW_LAST))
-                    && Display.lwjgl3ify$handleSdlEvent()) {
-                    continue;
+                final long srcAddr = eventPeepArray.address(i);
+                final int eventType = memGetInt(srcAddr);
+                if (eventType == SDL_EVENT_QUIT
+                    || (eventType >= SDL_EVENT_WINDOW_FIRST && eventType <= SDL_EVENT_WINDOW_LAST)) {
+                    batchNanoTime = 0L;
+                    memCopy(srcAddr, eventAddr, evSize);
+                    if (Display.lwjgl3ify$handleSdlEvent()) {
+                        continue;
+                    }
                 }
                 switch (eventType) {
                     case SDL_EVENT_MOUSE_MOTION -> {
+                        memCopy(srcAddr, eventAddr, evSize);
+                        final float mx = mouseMotionEvent.x();
+                        final float my = mouseMotionEvent.y();
+                        final float mxrel = mouseMotionEvent.xrel();
+                        final float myrel = mouseMotionEvent.yrel();
                         if (Config.DEBUG_PRINT_MOUSE_EVENTS) {
                             Lwjgl3ify.LOG.info(
                                 "[DEBUG-MOUSE] Motion ns:{} x:{} y:{} xrel:{} yrel:{}",
                                 mouseMotionEvent.timestamp(),
-                                mouseMotionEvent.x(),
-                                mouseMotionEvent.y(),
-                                mouseMotionEvent.xrel(),
-                                mouseMotionEvent.yrel());
+                                mx,
+                                my,
+                                mxrel,
+                                myrel);
                         }
-                        Mouse.addMoveEvent(mouseMotionEvent);
+                        if (batchNanoTime == 0L) {
+                            batchNanoTime = Sys.getNanoTime();
+                        }
+                        Mouse.addMoveEvent(mx, my, mxrel, myrel, batchNanoTime);
                     }
                     case SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP -> {
+                        batchNanoTime = 0L;
+                        memCopy(srcAddr, eventAddr, evSize);
                         if (Config.DEBUG_PRINT_MOUSE_EVENTS) {
                             Lwjgl3ify.LOG.info(
                                 "[DEBUG-MOUSE] Press ns:{} button:{} press:{} clicks:{} x:{} y:{}",
@@ -98,27 +117,38 @@ public class Lwjgl3ifyEventLoop {
                             eventType == SDL_EVENT_MOUSE_BUTTON_DOWN);
                     }
                     case SDL_EVENT_MOUSE_WHEEL -> {
-                        float xoffset = mouseWheelEvent.x();
-                        float yoffset = mouseWheelEvent.y();
+                        batchNanoTime = 0L;
+                        memCopy(srcAddr, eventAddr, evSize);
+                        final float xoffset = mouseWheelEvent.x();
+                        final float yoffset = mouseWheelEvent.y();
                         final float delta = yoffset == 0 ? (Config.INPUT_INVERT_X_WHEEL ? -xoffset : xoffset) : yoffset;
                         if (delta != 0.0f) {
                             Mouse.addWheelEvent(delta);
                         }
                     }
                     case SDL_EVENT_KEYMAP_CHANGED -> {
+                        batchNanoTime = 0L;
                         Lwjgl3ify.LOG.info("System keyboard layout changed, reloading key names");
                         Keyboard.populateKeyLookupTables();
                     }
                     case SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP -> {
+                        batchNanoTime = 0L;
+                        memCopy(srcAddr, eventAddr, evSize);
                         handleKeyEvent();
                     }
                     case SDL_EVENT_TEXT_INPUT -> {
+                        batchNanoTime = 0L;
+                        memCopy(srcAddr, eventAddr, evSize);
                         handleTextEvent();
                     }
                     case SDL_EVENT_TEXT_EDITING -> {
+                        batchNanoTime = 0L;
+                        memCopy(srcAddr, eventAddr, evSize);
                         handleTextEditingEvent();
                     }
-                    default -> {}
+                    default -> {
+                        batchNanoTime = 0L;
+                    }
                 }
             }
         }
@@ -126,6 +156,7 @@ public class Lwjgl3ifyEventLoop {
             Lwjgl3ify.LOG.warn("SDL_PeepEvents failed: {}", SDL_GetError());
         }
         Mouse.sdlMouseButtonFlags = nSDL_GetMouseState(0, 0);
+        Keyboard.refreshSdlModState();
     }
 
     private static char rawKeyCodeToChar(int rawKeyCode) {
@@ -137,6 +168,15 @@ public class Lwjgl3ifyEventLoop {
         }
     }
 
+    private static boolean hasKeyboardInputListeners() {
+        if (InputEvents.hasKeyboardListeners()) {
+            return true;
+        }
+        final Minecraft mc = Minecraft.getMinecraft();
+        final GuiScreen gui = mc != null ? mc.currentScreen : null;
+        return gui instanceof InputEvents.KeyboardListener;
+    }
+
     // Assumes event type of SDL_EVENT_KEY_DOWN or SDL_EVENT_KEY_UP
     private static void handleKeyEvent() {
         final long ns = keyEvent.timestamp();
@@ -145,7 +185,8 @@ public class Lwjgl3ifyEventLoop {
         final short kmods = keyEvent.mod();
         final int keyCode = keyEvent.key();
         final int scanCode = keyEvent.scancode();
-        final long keyNamePtr = nSDL_GetKeyName(keyCode);
+        final boolean hasListeners = hasKeyboardInputListeners();
+        final long keyNamePtr = (hasListeners || Config.DEBUG_PRINT_KEY_EVENTS) ? nSDL_GetKeyName(keyCode) : NULL;
         final int rawKeyCode = SDL_GetKeyFromScancode(scanCode, kmods, false);
         final int lwjgl2KeyCode = KeyCodes.sdlKeycodeToLwjgl(keyCode);
         final int rawLwjgl2ScanCode = KeyCodes.sdlScancodeToLwjgl(scanCode);
@@ -175,16 +216,18 @@ public class Lwjgl3ifyEventLoop {
         } else {
             enumAction = InputEvents.KeyAction.RELEASED;
         }
-        InputEvents.injectKeyEvent(
-            new InputEvents.KeyEvent(
-                lwjgl2KeyCode,
-                lwjgl2ScanCode,
-                keyCode,
-                scanCode,
-                rawKeyCode,
-                enumAction,
-                kmods,
-                keyNamePtr));
+        if (hasListeners) {
+            InputEvents.injectKeyEvent(
+                new InputEvents.KeyEvent(
+                    lwjgl2KeyCode,
+                    lwjgl2ScanCode,
+                    keyCode,
+                    scanCode,
+                    rawKeyCode,
+                    enumAction,
+                    kmods,
+                    keyNamePtr));
+        }
 
         final boolean isLatinLetterScancode = scanCode >= SDL_SCANCODE_A && scanCode <= SDL_SCANCODE_Z;
         if (rawKeyCode >= SDLK_SPACE && rawKeyCode <= SDLK_TILDE || isLatinLetterScancode) {
@@ -267,7 +310,9 @@ public class Lwjgl3ifyEventLoop {
         if (Config.DEBUG_PRINT_KEY_EVENTS) {
             Lwjgl3ify.LOG.info("[DEBUG-KEY] ns:{} text:<{}>", ns, text);
         }
-        InputEvents.injectTextEvent(new InputEvents.TextEvent(text));
+        if (hasKeyboardInputListeners()) {
+            InputEvents.injectTextEvent(new InputEvents.TextEvent(text));
+        }
         for (int i = 0; i < text.length();) {
             final int cp = text.codePointAt(i);
             Keyboard.addCharEvent(Keyboard.KEY_NONE, cp);

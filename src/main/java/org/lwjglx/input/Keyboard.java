@@ -12,6 +12,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 import org.lwjgl.sdl.SDLKeycode;
 import org.lwjgl.sdl.SDLScancode;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjglx.Sys;
 import org.lwjglx.opengl.Display;
 
@@ -182,8 +183,25 @@ public class Keyboard {
     // differs from the modifier's default SDL scancode.
     private static final int[] remappedModifierScancodes = new int[256];
     private static volatile int heldModifierMask = 0;
+    private static volatile boolean hasRemappedModifiers = false;
+    private static volatile short sdlModState = 0;
     private static final int[] MODIFIER_KEYS = new int[] { KEY_LCONTROL, KEY_RCONTROL, KEY_LSHIFT, KEY_RSHIFT,
         KEY_LMENU, KEY_RMENU, KEY_LMETA, KEY_RMETA };
+
+    private static final class KeyStateView {
+
+        final ByteBuffer buf;
+        final long addr;
+        final int limit;
+
+        KeyStateView(ByteBuffer buf) {
+            this.buf = buf;
+            this.addr = (buf != null && buf.isDirect()) ? MemoryUtil.memAddress(buf) : 0L;
+            this.limit = buf != null ? buf.limit() : 0;
+        }
+    }
+
+    private static volatile KeyStateView keyStateView;
 
     public enum KeyState {
 
@@ -338,20 +356,35 @@ public class Keyboard {
             heldModifierMask |= modBit;
             if (sdlScancode > 0 && sdlScancode != expectedScan) {
                 remappedModifierScancodes[lwjglKeyCode] = sdlScancode;
+                hasRemappedModifiers = true;
             }
         } else {
             heldModifierMask &= ~modBit;
             if (sdlScancode <= 0 || remappedModifierScancodes[lwjglKeyCode] == sdlScancode) {
                 remappedModifierScancodes[lwjglKeyCode] = -1;
+                boolean anyRemapped = false;
+                for (int modKey : MODIFIER_KEYS) {
+                    if (remappedModifierScancodes[modKey] > 0) {
+                        anyRemapped = true;
+                        break;
+                    }
+                }
+                hasRemappedModifiers = anyRemapped;
             }
         }
     }
 
     public static void resetModifierState() {
         heldModifierMask = 0;
+        hasRemappedModifiers = false;
+        sdlModState = 0;
         for (int i = 0; i < remappedModifierScancodes.length; i++) {
             remappedModifierScancodes[i] = -1;
         }
+    }
+
+    public static void refreshSdlModState() {
+        sdlModState = SDL_GetModState();
     }
 
     public static void addSdlKeyEvent(int key, int scancode, InputEvents.KeyAction action, int mods, int c,
@@ -380,11 +413,20 @@ public class Keyboard {
 
     public static boolean isKeyDown(int key) {
         final ByteBuffer array = sdlKeyPressedArray;
-        if (key == KEY_NONE) {
+        if (array == null || key <= KEY_NONE || key >= 256) {
             return false;
         }
-        final int capsLockScan = SDLScancode.SDL_SCANCODE_CAPSLOCK;
-        if (key == KEY_CAPITAL) {
+        KeyStateView view = keyStateView;
+        if (view == null || view.buf != array) {
+            view = new KeyStateView(array);
+            keyStateView = view;
+        }
+        final long addr = view.addr;
+        final int limit = view.limit;
+        final boolean isDirect = addr != 0L;
+
+        if (key == KEY_CAPITAL && hasRemappedModifiers) {
+            final int capsLockScan = SDLScancode.SDL_SCANCODE_CAPSLOCK;
             // If Caps Lock is currently remapped to a modifier (e.g. Left Ctrl on Linux/Wayland), do not report it as Caps Lock
             for (int modKey : MODIFIER_KEYS) {
                 if (remappedModifierScancodes[modKey] == capsLockScan) {
@@ -392,18 +434,18 @@ public class Keyboard {
                     if ((heldModifierMask & modMask) != 0) {
                         return false;
                     }
-                    if (array != null && capsLockScan < array.limit() && array.get(capsLockScan) != 0) {
+                    if (capsLockScan < limit && (isDirect ? MemoryUtil.memGetByte(addr + capsLockScan) != 0
+                        : array.get(capsLockScan) != 0)) {
                         return false;
                     }
                 }
             }
         }
-        if (KeyCodes.isLwjglModifier(key)) {
-            final int modMask = KeyCodes.lwjglModifierToSdlModMask(key);
-            final int remappedScan = remappedModifierScancodes[key];
-            if (remappedScan > 0 && array != null
-                && remappedScan < array.limit()
-                && array.get(remappedScan) != 0
+        final int modMask = KeyCodes.lwjglModifierToSdlModMask(key);
+        if (modMask != SDL_KMOD_NONE) {
+            final int remappedScan = hasRemappedModifiers ? remappedModifierScancodes[key] : -1;
+            if (remappedScan > 0 && remappedScan < limit
+                && (isDirect ? MemoryUtil.memGetByte(addr + remappedScan) != 0 : array.get(remappedScan) != 0)
                 && (heldModifierMask & modMask) != 0) {
                 return true;
             }
@@ -411,15 +453,17 @@ public class Keyboard {
                 return true;
             }
             final int sdlScancode = KeyCodes.lwjglToSdlScancode(key);
-            if (array != null && sdlScancode > 0 && sdlScancode < array.limit() && array.get(sdlScancode) != 0) {
+            if (sdlScancode > 0 && sdlScancode < limit
+                && (isDirect ? MemoryUtil.memGetByte(addr + sdlScancode) != 0 : array.get(sdlScancode) != 0)) {
                 return true;
             }
             // Fallback to SDL modifier state for modifier keys (fixes missed modifier state on Windows SDL3 and Linux Wayland)
-            final int modState = SDL_GetModState();
-            return modMask != SDL_KMOD_NONE && (modState & modMask) != 0;
+            final int modState = Display.isCreated() ? (sdlModState & 0xFFFF) : SDL_GetModState();
+            return (modState & modMask) != 0;
         }
         final int sdlScancode = KeyCodes.lwjglToSdlScancode(key);
-        return array != null && sdlScancode > 0 && sdlScancode < array.limit() && array.get(sdlScancode) != 0;
+        return sdlScancode > 0 && sdlScancode < limit
+            && (isDirect ? MemoryUtil.memGetByte(addr + sdlScancode) != 0 : array.get(sdlScancode) != 0);
     }
 
     public static void poll() {
@@ -439,8 +483,12 @@ public class Keyboard {
     }
 
     public static int getNumKeyboardEvents() {
-        synchronized (eventQueue) {
-            return Math.max(0, eventQueue.size() - 1);
+        final Queue<KeyEvent> q = eventQueue;
+        if (q instanceof ArrayBlockingQueue) {
+            return Math.max(0, q.size() - 1);
+        }
+        synchronized (q) {
+            return Math.max(0, q.size() - 1);
         }
     }
 
@@ -454,11 +502,15 @@ public class Keyboard {
     }
 
     public static boolean next() {
-        synchronized (eventQueue) {
-            boolean next = eventQueue.size() > 1;
+        final Queue<KeyEvent> q = eventQueue;
+        if (q instanceof ArrayBlockingQueue && q.size() <= 1) {
+            return false;
+        }
+        synchronized (q) {
+            boolean next = q.size() > 1;
             if (next) {
-                eventQueue.poll();
-                final KeyEvent head = eventQueue.peek();
+                q.poll();
+                final KeyEvent head = q.peek();
                 currentEvent = head != null ? head : EMPTY_KEY_EVENT;
             }
             return next;
@@ -530,6 +582,13 @@ public class Keyboard {
         }
 
         // Return original LWJGL2 key names for all standard keys so mods with hardcoded LWJGL2 names (e.g. InventoryTweaks) work
+        if (key >= 0 && key < unlocalizedKeyNameMiniLut.length) {
+            final String fastName = unlocalizedKeyNameMiniLut[key];
+            if (fastName != null) {
+                return fastName;
+            }
+        }
+
         final String lwjgl2Name = keyToNameLWJGL2.get(key);
         if (lwjgl2Name != null) {
             return lwjgl2Name;

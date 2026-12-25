@@ -81,7 +81,8 @@ class Sync {
         initialised = true;
 
         sleepDurations.init(1000 * 1000);
-        yieldDurations.init((int) (-(getTime() - getTime()) * 1.333));
+        final long initialYield = (long) (-(getTime() - getTime()) * 1.333);
+        yieldDurations.init(Math.max(1L, initialYield));
 
         nextFrame = getTime();
 
@@ -112,13 +113,14 @@ class Sync {
      * @return will return the current time in nano's
      */
     private static long getTime() {
-        return (Sys.getTime() * NANOS_IN_SECOND) / Sys.getTimerResolution();
+        return Sys.getNanoTime();
     }
 
     private static class RunningAvg {
 
         private final long[] slots;
         private int offset;
+        private long sum;
 
         private static final long DAMPEN_THRESHOLD = 10 * 1000L * 1000L; // 10ms
         private static final float DAMPEN_FACTOR = 0.9f; // don't change: 0.9f is exactly right!
@@ -126,32 +128,40 @@ class Sync {
         public RunningAvg(int slotCount) {
             this.slots = new long[slotCount];
             this.offset = 0;
+            this.sum = 0L;
         }
 
         public void init(long value) {
-            while (this.offset < this.slots.length) {
-                this.slots[this.offset++] = value;
+            long s = 0L;
+            for (int i = 0; i < this.slots.length; i++) {
+                this.slots[i] = value;
+                s += value;
             }
+            this.sum = s;
+            this.offset = 0;
         }
 
         public void add(long value) {
-            this.slots[this.offset++ % this.slots.length] = value;
-            this.offset %= this.slots.length;
+            this.sum += value - this.slots[this.offset];
+            this.slots[this.offset] = value;
+            if (++this.offset == this.slots.length) {
+                this.offset = 0;
+            }
         }
 
         public long avg() {
-            long sum = 0;
-            for (long slot : this.slots) {
-                sum += slot;
-            }
-            return sum / this.slots.length;
+            return this.sum / this.slots.length;
         }
 
         public void dampenForLowResTicker() {
             if (this.avg() > DAMPEN_THRESHOLD) {
+                long newSum = 0L;
                 for (int i = 0; i < this.slots.length; i++) {
-                    this.slots[i] *= DAMPEN_FACTOR;
+                    final long v = (long) (this.slots[i] * DAMPEN_FACTOR);
+                    this.slots[i] = v;
+                    newSum += v;
                 }
+                this.sum = newSum;
             }
         }
     }

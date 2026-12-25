@@ -44,6 +44,8 @@ public class Project extends Util {
     private static final float[] forward = new float[3];
     private static final float[] side = new float[3];
     private static final float[] up = new float[3];
+    private static final float[] invertTemp = new float[16];
+    private static final float[] invertInv = new float[16];
 
     /**
      * Make matrix an identity matrix
@@ -100,9 +102,9 @@ public class Project extends Util {
         float t;
         final int srcPos = src.position();
         final int invPos = inverse.position();
-        final float[] temp = new float[16];
-        final float[] inv = new float[] { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
-            0.0f, 0.0f, 0.0f, 1.0f };
+        final float[] temp = invertTemp;
+        final float[] inv = invertInv;
+        System.arraycopy(IDENTITY_MATRIX, 0, inv, 0, 16);
 
         for (i = 0; i < 16; i++) {
             temp[i] = src.get(i + srcPos);
@@ -149,10 +151,10 @@ public class Project extends Util {
             }
 
             final int rowI = i * 4;
-            t = temp[pivotIdx];
+            final float invPivot = 1.0f / temp[pivotIdx];
             for (k = 0; k < 4; k++) {
-                temp[rowI + k] /= t;
-                inv[rowI + k] /= t;
+                temp[rowI + k] *= invPivot;
+                inv[rowI + k] *= invPivot;
             }
             for (j = 0; j < 4; j++) {
                 if (j != i) {
@@ -219,11 +221,12 @@ public class Project extends Util {
 
         __gluMakeIdentityf(matrix);
 
+        final float invDeltaZ = 1.0f / deltaZ;
         matrix.put(0 * 4 + 0, cotangent / aspect);
         matrix.put(1 * 4 + 1, cotangent);
-        matrix.put(2 * 4 + 2, -(zFar + zNear) / deltaZ);
+        matrix.put(2 * 4 + 2, -(zFar + zNear) * invDeltaZ);
         matrix.put(2 * 4 + 3, -1);
-        matrix.put(3 * 4 + 2, -2 * zNear * zFar / deltaZ);
+        matrix.put(3 * 4 + 2, -2 * zNear * zFar * invDeltaZ);
         matrix.put(3 * 4 + 3, 0);
 
         glMultMatrixf(matrix);
@@ -352,8 +355,12 @@ public class Project extends Util {
 
         // Map x and y from window coordinates
         final int vpPos = viewport.position();
-        in[0] = (in[0] - viewport.get(vpPos)) / viewport.get(vpPos + 2);
-        in[1] = (in[1] - viewport.get(vpPos + 1)) / viewport.get(vpPos + 3);
+        final int vpX = viewport.get(vpPos);
+        final int vpY = viewport.get(vpPos + 1);
+        final float invVpW = 1.0f / viewport.get(vpPos + 2);
+        final float invVpH = 1.0f / viewport.get(vpPos + 3);
+        in[0] = (in[0] - vpX) * invVpW;
+        in[1] = (in[1] - vpY) * invVpH;
 
         // Map to range -1 to 1
         in[0] = in[0] * 2 - 1;
@@ -389,11 +396,14 @@ public class Project extends Util {
         }
 
         final int vpPos = viewport.position();
+        final int vpX = viewport.get(vpPos);
+        final int vpY = viewport.get(vpPos + 1);
+        final int vpW = viewport.get(vpPos + 2);
+        final int vpH = viewport.get(vpPos + 3);
+        final float invDeltaX = 1.0f / deltaX;
+        final float invDeltaY = 1.0f / deltaY;
         /* Translate and scale the picked region to the entire window */
-        glTranslatef(
-            (viewport.get(vpPos + 2) - 2 * (x - viewport.get(vpPos))) / deltaX,
-            (viewport.get(vpPos + 3) - 2 * (y - viewport.get(vpPos + 1))) / deltaY,
-            0);
-        glScalef(viewport.get(vpPos + 2) / deltaX, viewport.get(vpPos + 3) / deltaY, 1.0f);
+        glTranslatef((vpW - 2 * (x - vpX)) * invDeltaX, (vpH - 2 * (y - vpY)) * invDeltaY, 0);
+        glScalef(vpW * invDeltaX, vpH * invDeltaY, 1.0f);
     }
 }

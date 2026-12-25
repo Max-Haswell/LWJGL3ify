@@ -378,6 +378,7 @@ public class Display {
 
             Mouse.create();
             Keyboard.create();
+            Keyboard.refreshSdlModState();
 
             if (displayWindowed.isFullscreen) {
                 doSetFullscreenLocked(true);
@@ -461,14 +462,16 @@ public class Display {
 
     public static void update(boolean processMessages) {
         swapBuffers();
-        displayDirty.set(false);
+        if (displayDirty.get()) {
+            displayDirty.set(false);
+        }
 
         if (processMessages) processMessages();
 
         if (latestResized) {
             latestResized = false;
             displayResized.set(true);
-        } else {
+        } else if (displayResized.get()) {
             displayResized.set(false);
         }
     }
@@ -572,9 +575,15 @@ public class Display {
         displayCreated = false;
         displayFocused = false;
         displayVisible = true;
-        displayDirty.set(false);
-        displayCloseRequested.set(false);
-        displayResized.set(false);
+        if (displayDirty.get()) {
+            displayDirty.set(false);
+        }
+        if (displayCloseRequested.get()) {
+            displayCloseRequested.set(false);
+        }
+        if (displayResized.get()) {
+            displayResized.set(false);
+        }
         latestResized = false;
         displayWindowed = WindowedState.WINDOWED;
     }
@@ -838,7 +847,7 @@ public class Display {
         // Ignore the request because why would you make the game window non-resizable
     }
 
-    public static synchronized boolean isResizable() {
+    public static boolean isResizable() {
         return displayResizable;
     }
 

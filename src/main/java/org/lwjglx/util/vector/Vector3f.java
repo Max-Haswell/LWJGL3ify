@@ -190,10 +190,13 @@ public class Vector3f extends Vector implements Serializable, ReadableVector3f, 
      * @return the normalised vector
      */
     public Vector3f normalise(Vector3f dest) {
-        float l = length();
+        final float invL = 1.0f / length();
+        final float nx = x * invL;
+        final float ny = y * invL;
+        final float nz = z * invL;
 
-        if (dest == null) dest = new Vector3f(x / l, y / l, z / l);
-        else dest.set(x / l, y / l, z / l);
+        if (dest == null) dest = new Vector3f(nx, ny, nz);
+        else dest.set(nx, ny, nz);
 
         return dest;
     }

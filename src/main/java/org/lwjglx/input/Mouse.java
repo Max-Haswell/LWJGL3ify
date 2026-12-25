@@ -54,6 +54,7 @@ public class Mouse {
     private static long[] nanoTimeEvents = new long[queue.getMaxEvents()];
 
     private static boolean clipPostionToDisplay = true;
+    private static volatile boolean hasPendingDelta = false;
     private static int ignoreNextDelta = 0;
     private static int ignoreNextMove = 0;
 
@@ -86,6 +87,10 @@ public class Mouse {
         if (event == null) {
             return;
         }
+        addMoveEvent(event.x(), event.y(), event.xrel(), event.yrel(), 0L);
+    }
+
+    public static void addMoveEvent(float evX, float evY, float evXrel, float evYrel, long nanoTime) {
         synchronized (MOUSE_LOCK) {
             if (ignoreNextMove > 0) {
                 ignoreNextMove--;
@@ -95,18 +100,21 @@ public class Mouse {
             if (scale <= 0.0f) {
                 scale = 1.0f;
             }
-            final float mouseX = event.x() * scale;
-            final float mouseY = event.y() * scale;
+            final float mouseX = evX * scale;
+            final float mouseY = evY * scale;
+            final float scaledDx = evXrel * scale;
+            final float scaledDy = evYrel * scale;
             // convert from screen-space coordinates to framebuffer coordinates
-            dxFloat += event.xrel() * scale;
-            dyFloat -= event.yrel() * scale;
-            dxAccum += event.xrel() * scale;
-            dyAccum -= event.yrel() * scale;
+            dxFloat += scaledDx;
+            dyFloat -= scaledDy;
+            dxAccum += scaledDx;
+            dyAccum -= scaledDy;
             final int wholeDx = Math.round(dxAccum), wholeDy = Math.round(dyAccum);
             dxAccum -= wholeDx;
             dyAccum -= wholeDy;
             dx += wholeDx;
             dy += wholeDy;
+            hasPendingDelta = true;
             final int displayHeight = Display.getHeight();
             latestX = (int) mouseX;
             latestY = displayHeight > 0 ? displayHeight - (int) mouseY : (int) mouseY;
@@ -122,22 +130,25 @@ public class Mouse {
                 dyAccum = 0;
                 dxFloat = 0;
                 dyFloat = 0;
+                hasPendingDelta = false;
             }
 
+            final long eventNanos = nanoTime > 0L ? nanoTime : Sys.getNanoTime();
+
             // Coalesce with the last unread motion event, so a burst of motion can't evict button events from the queue
-            if (queue.getEventCount() > 0) {
-                final int last = queue.getLastWrittenPos();
+            if (queue.getEventCountUnlocked() > 0) {
+                final int last = queue.getLastWrittenPosUnlocked();
                 if (buttonEvents[last] == -1 && wheelEvents[last] == 0) {
                     lastEventX = latestX;
                     lastEventY = latestY;
                     xEvents[last] = latestX;
                     yEvents[last] = latestY;
-                    nanoTimeEvents[last] = Sys.getNanoTime();
+                    nanoTimeEvents[last] = eventNanos;
                     return;
                 }
             }
 
-            final int nextPos = queue.getNextPos();
+            final int nextPos = queue.getNextPosUnlocked();
             lastxEvents[nextPos] = lastEventX;
             lastyEvents[nextPos] = lastEventY;
             lastEventX = latestX;
@@ -151,9 +162,9 @@ public class Mouse {
             buttonEvents[nextPos] = -1;
             buttonEventStates[nextPos] = false;
 
-            nanoTimeEvents[nextPos] = Sys.getNanoTime();
+            nanoTimeEvents[nextPos] = eventNanos;
 
-            queue.add();
+            queue.addUnlocked();
         }
     }
 
@@ -162,7 +173,7 @@ public class Mouse {
             return;
         }
         synchronized (MOUSE_LOCK) {
-            final int nextPos = queue.getNextPos();
+            final int nextPos = queue.getNextPosUnlocked();
             lastxEvents[nextPos] = lastEventX;
             lastyEvents[nextPos] = lastEventY;
             lastEventX = latestX;
@@ -178,7 +189,7 @@ public class Mouse {
 
             nanoTimeEvents[nextPos] = Sys.getNanoTime();
 
-            queue.add();
+            queue.addUnlocked();
         }
     }
 
@@ -206,7 +217,7 @@ public class Mouse {
             totalScrollAmount += delta;
             final int newWheel = (int) Math.round(fractionalWheelPosition);
             if (newWheel != lastWheel) {
-                final int nextPos = queue.getNextPos();
+                final int nextPos = queue.getNextPosUnlocked();
                 lastxEvents[nextPos] = lastEventX;
                 lastyEvents[nextPos] = lastEventY;
                 lastEventX = latestX;
@@ -223,7 +234,7 @@ public class Mouse {
 
                 nanoTimeEvents[nextPos] = Sys.getNanoTime();
 
-                queue.add();
+                queue.addUnlocked();
             }
             fractionalWheelPosition -= newWheel;
         }
@@ -293,6 +304,7 @@ public class Mouse {
                     dyAccum = 0;
                     dxFloat = 0;
                     dyFloat = 0;
+                    hasPendingDelta = false;
                     grabbed = grab;
                 }
             }
@@ -397,6 +409,13 @@ public class Mouse {
     }
 
     public static void lwjgl3ify$updateMouseHelper(FloatMouseHelper mouseHelper) {
+        if (!hasPendingDelta) {
+            mouseHelper.lwjgl3ify$setIntDX(0);
+            mouseHelper.lwjgl3ify$setIntDY(0);
+            mouseHelper.lwjgl3ify$setFloatDX(0.0f);
+            mouseHelper.lwjgl3ify$setFloatDY(0.0f);
+            return;
+        }
         synchronized (MOUSE_LOCK) {
             mouseHelper.lwjgl3ify$setIntDX(dx);
             mouseHelper.lwjgl3ify$setIntDY(dy);
@@ -406,6 +425,7 @@ public class Mouse {
             dxFloat = 0;
             dy = 0;
             dyFloat = 0;
+            hasPendingDelta = false;
         }
     }
 
@@ -489,6 +509,7 @@ public class Mouse {
             dxAccum = 0;
             dyAccum = 0;
             fractionalWheelPosition = 0.0;
+            hasPendingDelta = false;
             ignoreNextDelta = 0;
             ignoreNextMove = 0;
         }

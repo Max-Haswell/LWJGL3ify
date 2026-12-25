@@ -25,7 +25,46 @@ public class FastByteChannel extends AbstractInterruptibleChannel implements Rea
             throw new ClosedChannelException();
         }
 
-        int len = dst.remaining();
+        final int len = dst.remaining();
+        if (len == 0) {
+            return 0;
+        }
+
+        if (dst.hasArray() && !dst.isReadOnly()) {
+            final byte[] arr = dst.array();
+            final int origPos = dst.position();
+            final int offset = dst.arrayOffset() + origPos;
+            int totalRead = 0;
+            int bytesRead = 0;
+            try {
+                while (totalRead < len) {
+                    final int bytesToRead = Math.min(len - totalRead, TRANSFER_SIZE);
+                    if (totalRead > 0 && !(in.available() > 0)) {
+                        break; // block at most once
+                    }
+
+                    int n = 0;
+                    try {
+                        begin();
+                        n = in.read(arr, offset + totalRead, bytesToRead);
+                    } finally {
+                        end(n > 0);
+                    }
+                    bytesRead = n;
+
+                    if (bytesRead < 0) {
+                        break;
+                    }
+                    totalRead += bytesRead;
+                }
+            } finally {
+                if (totalRead > 0) {
+                    dst.position(origPos + totalRead);
+                }
+            }
+            return (bytesRead < 0 && totalRead == 0) ? -1 : totalRead;
+        }
+
         int totalRead = 0;
         int bytesRead = 0;
         while (totalRead < len) {

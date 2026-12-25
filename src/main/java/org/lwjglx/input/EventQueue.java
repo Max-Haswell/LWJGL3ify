@@ -8,6 +8,7 @@ class EventQueue {
 
     private final int maxEvents;
     private int eventCount = 0;
+    private volatile int volatileEventCount = 0;
     private int readEventPos = 0;
     private volatile int currentEventPos = 0;
     private int writeEventPos = 1;
@@ -21,6 +22,13 @@ class EventQueue {
      * add event to the queue
      */
     synchronized void add() {
+        addUnlocked();
+    }
+
+    /**
+     * Add event to the queue. Caller must ensure exclusive access (e.g. holding {@code Mouse.MOUSE_LOCK}).
+     */
+    void addUnlocked() {
         eventCount++; // increment event count
 
         writeEventPos++; // increment next event position
@@ -37,6 +45,7 @@ class EventQueue {
         } // skip oldest event is queue full
         if (readEventPos >= maxEvents) readEventPos = 0; // wrap current event position
         currentEventPos = readEventPos;
+        volatileEventCount = eventCount;
     }
 
     /**
@@ -44,18 +53,26 @@ class EventQueue {
      *
      * @return - true if there is an event available
      */
-    synchronized boolean next() {
-        if (eventCount == 0) return false;
+    boolean next() {
+        if (volatileEventCount == 0) return false;
+        synchronized (this) {
+            if (eventCount == 0) return false;
 
-        eventCount--; // decrement event count
-        readEventPos++; // increment current event position
-        if (readEventPos >= maxEvents) readEventPos = 0; // wrap current event position
-        currentEventPos = readEventPos;
+            eventCount--; // decrement event count
+            readEventPos++; // increment current event position
+            if (readEventPos >= maxEvents) readEventPos = 0; // wrap current event position
+            currentEventPos = readEventPos;
+            volatileEventCount = eventCount;
 
-        return true;
+            return true;
+        }
     }
 
     synchronized int getEventCount() {
+        return eventCount;
+    }
+
+    int getEventCountUnlocked() {
         return eventCount;
     }
 
@@ -68,10 +85,19 @@ class EventQueue {
     }
 
     synchronized int getLastWrittenPos() {
-        return (writeEventPos + maxEvents - 1) % maxEvents;
+        return getLastWrittenPosUnlocked();
+    }
+
+    int getLastWrittenPosUnlocked() {
+        final int pos = writeEventPos - 1;
+        return pos < 0 ? maxEvents - 1 : pos;
     }
 
     synchronized int getNextPos() {
+        return writeEventPos;
+    }
+
+    int getNextPosUnlocked() {
         return writeEventPos;
     }
 }

@@ -124,10 +124,12 @@ public class Vector2f extends Vector implements Serializable, ReadableVector2f, 
      * @return the normalised vector
      */
     public Vector2f normalise(Vector2f dest) {
-        float l = length();
+        final float invL = 1.0f / length();
+        final float nx = x * invL;
+        final float ny = y * invL;
 
-        if (dest == null) dest = new Vector2f(x / l, y / l);
-        else dest.set(x / l, y / l);
+        if (dest == null) dest = new Vector2f(nx, ny);
+        else dest.set(nx, ny);
 
         return dest;
     }

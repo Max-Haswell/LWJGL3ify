@@ -185,10 +185,14 @@ public class Vector4f extends Vector implements Serializable, ReadableVector4f, 
      * @return the normalised vector
      */
     public Vector4f normalise(Vector4f dest) {
-        float l = length();
+        final float invL = 1.0f / length();
+        final float nx = x * invL;
+        final float ny = y * invL;
+        final float nz = z * invL;
+        final float nw = w * invL;
 
-        if (dest == null) dest = new Vector4f(x / l, y / l, z / l, w / l);
-        else dest.set(x / l, y / l, z / l, w / l);
+        if (dest == null) dest = new Vector4f(nx, ny, nz, nw);
+        else dest.set(nx, ny, nz, nw);
 
         return dest;
     }
