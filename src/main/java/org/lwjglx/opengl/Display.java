@@ -81,6 +81,8 @@ public class Display {
     private static volatile String windowTitle = "Game";
     private static volatile String lastAppliedTitle = null;
     private static volatile float cachedPixelScaleFactor = 1.0f;
+    private static volatile String cachedGlVendor = null;
+    private static volatile String cachedGlVersion = null;
 
     public static final ReentrantLock glContextMutex = new ReentrantLock();
 
@@ -565,6 +567,8 @@ public class Display {
         Keyboard.sdlKeyPressedArray = null;
         lastAppliedTitle = null;
         cachedPixelScaleFactor = 1.0f;
+        cachedGlVendor = null;
+        cachedGlVersion = null;
         displayCreated = false;
         displayFocused = false;
         displayVisible = true;
@@ -990,14 +994,28 @@ public class Display {
 
     public static java.lang.String getAdapter() {
         if (isCreated()) {
-            return GL11.glGetString(GL11.GL_VENDOR);
+            String vendor = cachedGlVendor;
+            if (vendor == null) {
+                vendor = GL11.glGetString(GL11.GL_VENDOR);
+                if (vendor != null) {
+                    cachedGlVendor = vendor;
+                }
+            }
+            return vendor;
         }
         return "Unknown";
     }
 
     public static java.lang.String getVersion() {
         if (isCreated()) {
-            return GL11.glGetString(GL11.GL_VERSION);
+            String version = cachedGlVersion;
+            if (version == null) {
+                version = GL11.glGetString(GL11.GL_VERSION);
+                if (version != null) {
+                    cachedGlVersion = version;
+                }
+            }
+            return version;
         }
         return "Unknown";
     }

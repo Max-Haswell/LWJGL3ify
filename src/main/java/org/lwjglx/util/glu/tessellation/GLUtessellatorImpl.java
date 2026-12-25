@@ -89,6 +89,7 @@ public class GLUtessellatorImpl implements GLUtessellator {
 
     int cacheCount; /* number of cached vertices */
     CachedVertex[] cache = new CachedVertex[TESS_MAX_CACHE]; /* the vertex data */
+    private final double[] clampedScratch = new double[3];
 
     /*** rendering callbacks that also pass polygon data ***/
     private Object polygonData; /* client data for current polygon */
@@ -144,10 +145,6 @@ public class GLUtessellatorImpl implements GLUtessellator {
         callCombineData = NULL_CB;
 
         polygonData = null;
-
-        for (int i = 0; i < cache.length; i++) {
-            cache[i] = new CachedVertex();
-        }
     }
 
     public static GLUtessellator gluNewTess() {
@@ -402,7 +399,7 @@ public class GLUtessellatorImpl implements GLUtessellator {
         int i;
         boolean tooLarge = false;
         double x;
-        double[] clamped = new double[3];
+        final double[] clamped = clampedScratch;
 
         requireState(TessState.T_IN_CONTOUR);
 

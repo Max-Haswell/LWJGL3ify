@@ -42,15 +42,16 @@ public class MainThreadExec {
 
         @Override
         public Ret call() throws Exception {
-            final ClassLoader savedLoader = Thread.currentThread()
-                .getContextClassLoader();
-            Thread.currentThread()
-                .setContextClassLoader(loader);
+            final Thread current = Thread.currentThread();
+            final ClassLoader savedLoader = current.getContextClassLoader();
+            if (savedLoader == loader) {
+                return inner.call();
+            }
+            current.setContextClassLoader(loader);
             try {
                 return inner.call();
             } finally {
-                Thread.currentThread()
-                    .setContextClassLoader(savedLoader);
+                current.setContextClassLoader(savedLoader);
             }
         }
     }

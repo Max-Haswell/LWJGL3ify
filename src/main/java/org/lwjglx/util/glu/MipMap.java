@@ -110,51 +110,50 @@ public class MipMap extends Util {
         glPixelStorei(GL_PACK_SKIP_ROWS, 0);
         glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
 
-        ByteBuffer image, newImage;
+        ByteBuffer image = memAlloc((w + 4) * h * bpp);
+        ByteBuffer newImage = memAlloc((w + 4) * h * bpp);
         int retVal = 0;
-        image = memAlloc((w + 4) * h * bpp);
-        newImage = memAlloc((w + 4) * h * bpp);
-
-        if (w != width || h != height) {
-            // must rescale image to get "top" mipmap texture image
-            int error = gluScaleImage(format, width, height, type, data, w, h, type, image);
-            if (error != 0) {
-                retVal = error;
-            }
-        } else {
-            memCopy(data, image);
-        }
-
-        int level = 0;
-        while (retVal == 0) {
-            glTexImage2D(target, level, components, w, h, 0, format, type, image);
-
-            if (w == 1 && h == 1) break;
-
-            final int newW = (w < 2) ? 1 : w >> 1;
-            final int newH = (h < 2) ? 1 : h >> 1;
-
-            int error = gluScaleImage(format, w, h, type, image, newW, newH, type, newImage);
-            if (error != 0) {
-                retVal = error;
-                break;
+        try {
+            if (w != width || h != height) {
+                // must rescale image to get "top" mipmap texture image
+                int error = gluScaleImage(format, width, height, type, data, w, h, type, image);
+                if (error != 0) {
+                    retVal = error;
+                }
+            } else {
+                memCopy(data, image);
             }
 
-            // Swap the buffers
-            final ByteBuffer oldImage = image;
-            image = newImage;
-            newImage = oldImage;
+            int level = 0;
+            while (retVal == 0) {
+                glTexImage2D(target, level, components, w, h, 0, format, type, image);
 
-            w = newW;
-            h = newH;
-            level++;
+                if (w == 1 && h == 1) break;
+
+                final int newW = (w < 2) ? 1 : w >> 1;
+                final int newH = (h < 2) ? 1 : h >> 1;
+
+                int error = gluScaleImage(format, w, h, type, image, newW, newH, type, newImage);
+                if (error != 0) {
+                    retVal = error;
+                    break;
+                }
+
+                // Swap the buffers
+                final ByteBuffer oldImage = image;
+                image = newImage;
+                newImage = oldImage;
+
+                w = newW;
+                h = newH;
+                level++;
+            }
+        } finally {
+            // Restore original glPixelStore state and free native buffers even on exception
+            pss.save();
+            memFree(image);
+            memFree(newImage);
         }
-
-        // Restore original glPixelStore state
-        pss.save();
-
-        memFree(image);
-        memFree(newImage);
 
         return retVal;
     }

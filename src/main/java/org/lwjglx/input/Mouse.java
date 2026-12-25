@@ -162,20 +162,21 @@ public class Mouse {
             return;
         }
         synchronized (MOUSE_LOCK) {
-            lastxEvents[queue.getNextPos()] = lastEventX;
-            lastyEvents[queue.getNextPos()] = lastEventY;
+            final int nextPos = queue.getNextPos();
+            lastxEvents[nextPos] = lastEventX;
+            lastyEvents[nextPos] = lastEventY;
             lastEventX = latestX;
             lastEventY = latestY;
 
-            xEvents[queue.getNextPos()] = latestX;
-            yEvents[queue.getNextPos()] = latestY;
+            xEvents[nextPos] = latestX;
+            yEvents[nextPos] = latestY;
 
-            wheelEvents[queue.getNextPos()] = 0;
+            wheelEvents[nextPos] = 0;
 
-            buttonEvents[queue.getNextPos()] = button;
-            buttonEventStates[queue.getNextPos()] = pressed;
+            buttonEvents[nextPos] = button;
+            buttonEventStates[nextPos] = pressed;
 
-            nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
+            nanoTimeEvents[nextPos] = Sys.getNanoTime();
 
             queue.add();
         }
@@ -205,21 +206,22 @@ public class Mouse {
             totalScrollAmount += delta;
             final int newWheel = (int) Math.round(fractionalWheelPosition);
             if (newWheel != lastWheel) {
-                lastxEvents[queue.getNextPos()] = lastEventX;
-                lastyEvents[queue.getNextPos()] = lastEventY;
+                final int nextPos = queue.getNextPos();
+                lastxEvents[nextPos] = lastEventX;
+                lastyEvents[nextPos] = lastEventY;
                 lastEventX = latestX;
                 lastEventY = latestY;
                 dwheel += newWheel - lastWheel;
 
-                xEvents[queue.getNextPos()] = latestX;
-                yEvents[queue.getNextPos()] = latestY;
+                xEvents[nextPos] = latestX;
+                yEvents[nextPos] = latestY;
 
-                wheelEvents[queue.getNextPos()] = newWheel - lastWheel;
+                wheelEvents[nextPos] = newWheel - lastWheel;
 
-                buttonEvents[queue.getNextPos()] = -1;
-                buttonEventStates[queue.getNextPos()] = false;
+                buttonEvents[nextPos] = -1;
+                buttonEventStates[nextPos] = false;
 
-                nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
+                nanoTimeEvents[nextPos] = Sys.getNanoTime();
 
                 queue.add();
             }
@@ -325,11 +327,13 @@ public class Mouse {
     }
 
     public static int getEventDX() {
-        return xEvents[queue.getCurrentPos()] - lastxEvents[queue.getCurrentPos()];
+        final int pos = queue.getCurrentPos();
+        return xEvents[pos] - lastxEvents[pos];
     }
 
     public static int getEventDY() {
-        return yEvents[queue.getCurrentPos()] - lastyEvents[queue.getCurrentPos()];
+        final int pos = queue.getCurrentPos();
+        return yEvents[pos] - lastyEvents[pos];
     }
 
     public static long getEventNanoseconds() {

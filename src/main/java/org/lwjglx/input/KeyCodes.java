@@ -4,6 +4,7 @@ import static org.lwjgl.sdl.SDLKeycode.*;
 import static org.lwjgl.sdl.SDLScancode.*;
 
 import java.awt.event.KeyEvent;
+import java.util.Arrays;
 
 public class KeyCodes {
 
@@ -528,7 +529,21 @@ public class KeyCodes {
         };
     }
 
+    private static final int[] LWJGL_TO_SDL_SCANCODE = new int[256];
+
+    static {
+        Arrays.fill(LWJGL_TO_SDL_SCANCODE, SDL_SCANCODE_UNKNOWN);
+        for (int i = 0; i < LWJGL_TO_SDL_SCANCODE.length; i++) {
+            LWJGL_TO_SDL_SCANCODE[i] = computeLwjglToSdlScancode(i);
+        }
+    }
+
     public static int lwjglToSdlScancode(int lwjglCode) {
+        return lwjglCode >= 0 && lwjglCode < LWJGL_TO_SDL_SCANCODE.length ? LWJGL_TO_SDL_SCANCODE[lwjglCode]
+            : SDL_SCANCODE_UNKNOWN;
+    }
+
+    private static int computeLwjglToSdlScancode(int lwjglCode) {
         return switch (lwjglCode) {
             case Keyboard.KEY_UNLABELED -> SDL_SCANCODE_UNKNOWN;
             case Keyboard.KEY_ESCAPE -> SDL_SCANCODE_ESCAPE;

@@ -9,6 +9,7 @@ class EventQueue {
     private final int maxEvents;
     private int eventCount = 0;
     private int readEventPos = 0;
+    private volatile int currentEventPos = 0;
     private int writeEventPos = 1;
     private long lastDroppedMessageMs = 0;
 
@@ -35,6 +36,7 @@ class EventQueue {
             }
         } // skip oldest event is queue full
         if (readEventPos >= maxEvents) readEventPos = 0; // wrap current event position
+        currentEventPos = readEventPos;
     }
 
     /**
@@ -48,6 +50,7 @@ class EventQueue {
         eventCount--; // decrement event count
         readEventPos++; // increment current event position
         if (readEventPos >= maxEvents) readEventPos = 0; // wrap current event position
+        currentEventPos = readEventPos;
 
         return true;
     }
@@ -60,8 +63,8 @@ class EventQueue {
         return maxEvents;
     }
 
-    synchronized int getCurrentPos() {
-        return readEventPos;
+    int getCurrentPos() {
+        return currentEventPos;
     }
 
     synchronized int getLastWrittenPos() {

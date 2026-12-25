@@ -4,7 +4,10 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -24,8 +27,6 @@ import net.minecraft.util.EnumChatFormatting;
 import net.minecraft.util.MovingObjectPosition.MovingObjectType;
 import net.minecraft.world.EnumSkyBlock;
 import net.minecraft.world.gen.structure.StructureStrongholdPieces.Stronghold.Door;
-
-import org.apache.commons.lang3.ArrayUtils;
 
 import cpw.mods.fml.common.FMLLog;
 
@@ -117,7 +118,32 @@ public class EnumHelper {
         }
     }
 
+    private static final Class<?>[] EMPTY_CLASS_ARRAY = new Class<?>[0];
+    private static final Object[] EMPTY_OBJECT_ARRAY = new Object[0];
+    @SuppressWarnings("rawtypes")
+    private static final Map<Class<?>, Class<?>[]> commonTypesMap = new IdentityHashMap<>();
+
+    private static final Map<Class<? extends Enum<?>>, Map<String, Enum<?>>> enumConstants = new HashMap<>();
+    private static final Map<Class<? extends Enum<?>>, Map<List<Class<?>>, Method>> dynamicCreateCache = new HashMap<>();
+
+    private static String toUpperCaseRoot(String s) {
+        final int len = s.length();
+        for (int i = 0; i < len; i++) {
+            final char c = s.charAt(i);
+            if ((c >= 'a' && c <= 'z') || c >= 0x80) {
+                return s.toUpperCase(Locale.ROOT);
+            }
+        }
+        return s;
+    }
+
     public static <T extends Enum<?>> T addEnum(Class<T> enumType, String enumName, Object... paramValues) {
+        final Class<?>[] lookup = commonTypesMap.get(enumType);
+        if (lookup != null) {
+            final int len = lookup.length - 1;
+            final Class<?>[] paramTypes = len > 0 ? Arrays.copyOfRange(lookup, 1, lookup.length) : EMPTY_CLASS_ARRAY;
+            return addEnum(enumType, enumName, paramTypes, paramValues);
+        }
         return addEnum(commonTypes, enumType, enumName, paramValues);
     }
 
@@ -126,17 +152,13 @@ public class EnumHelper {
         Object... paramValues) {
         for (Class[] lookup : map) {
             if (lookup[0] == enumType) {
-                Class<?>[] paramTypes = new Class<?>[lookup.length - 1];
-                if (paramTypes.length > 0) {
-                    System.arraycopy(lookup, 1, paramTypes, 0, paramTypes.length);
-                }
+                Class<?>[] paramTypes = lookup.length > 1 ? Arrays.copyOfRange(lookup, 1, lookup.length)
+                    : EMPTY_CLASS_ARRAY;
                 return addEnum(enumType, enumName, paramTypes, paramValues);
             }
         }
         return null;
     }
-
-    private static final Map<Class<? extends Enum<?>>, Map<String, Enum<?>>> enumConstants = new HashMap<>();
 
     @SuppressWarnings("unchecked")
     public static <T extends Enum<?>> T addEnum(Class<T> enumType, String enumName, Class<?>[] paramTypes,
@@ -155,33 +177,55 @@ public class EnumHelper {
                 final T[] existing = enumType.getEnumConstants();
                 if (existing != null) {
                     for (T constant : existing) {
-                        initial.put(constant.name().toUpperCase(Locale.ROOT), constant);
+                        initial.put(toUpperCaseRoot(constant.name()), constant);
                     }
                 }
                 return initial;
             });
-            if (enumMap.containsKey(enumName.toUpperCase(Locale.ROOT))) {
+            String upperName = toUpperCaseRoot(enumName);
+            if (enumMap.containsKey(upperName)) {
                 // Inside the addEnum method
                 int suffix = 1;
                 String newName;
                 do {
                     newName = enumName + "$" + suffix;
                     suffix++;
-                } while (enumMap.containsKey(newName.toUpperCase(Locale.ROOT)));
+                } while (enumMap.containsKey(toUpperCaseRoot(newName)));
 
                 // Log Enum Name Change
                 FMLLog.info(String.format("Duplicate Enum found for %s mapping to %s", enumName, newName));
                 enumName = newName;
+                upperName = toUpperCaseRoot(newName);
             }
             try {
-                paramTypes = ArrayUtils.add(paramTypes, 0, String.class);
-                paramValues = ArrayUtils.add(paramValues, 0, enumName);
+                final Class<?>[] safeParamTypes = paramTypes != null ? paramTypes : EMPTY_CLASS_ARRAY;
+                final Object[] safeParamValues = paramValues != null ? paramValues : EMPTY_OBJECT_ARRAY;
+                final List<Class<?>> keyTypes = safeParamTypes.length == 0 ? List.of() : Arrays.asList(safeParamTypes);
+                Map<List<Class<?>>, Method> methodMap = dynamicCreateCache.get(enumType);
+                Method creatorHandle = methodMap != null ? methodMap.get(keyTypes) : null;
+                if (creatorHandle == null) {
+                    final Class<?>[] fullParamTypes = new Class<?>[safeParamTypes.length + 1];
+                    fullParamTypes[0] = String.class;
+                    if (safeParamTypes.length > 0) {
+                        System.arraycopy(safeParamTypes, 0, fullParamTypes, 1, safeParamTypes.length);
+                    }
+                    creatorHandle = enumType.getMethod("dynamicCreate", fullParamTypes);
+                    if (methodMap == null) {
+                        methodMap = new HashMap<>(4);
+                        dynamicCreateCache.put(enumType, methodMap);
+                    }
+                    methodMap.put(keyTypes, creatorHandle);
+                }
 
-                final Method creatorHandle = enumType.getMethod("dynamicCreate", paramTypes);
-                T newValue = (T) creatorHandle.invoke(null, paramValues);
+                final Object[] fullParamValues = new Object[safeParamValues.length + 1];
+                fullParamValues[0] = enumName;
+                if (safeParamValues.length > 0) {
+                    System.arraycopy(safeParamValues, 0, fullParamValues, 1, safeParamValues.length);
+                }
+                T newValue = (T) creatorHandle.invoke(null, fullParamValues);
 
                 // Add Enum Name / Class to Map
-                enumMap.put(enumName.toUpperCase(Locale.ROOT), newValue);
+                enumMap.put(upperName, newValue);
                 return newValue;
             } catch (Exception e) {
                 throw new RuntimeException("Failed to add enum constant: " + enumName, e);
@@ -208,6 +252,11 @@ public class EnumHelper {
     public static void cleanEnumCache(Class<?> enumClass) {}
 
     static {
+        for (Class<?>[] entry : commonTypes) {
+            if (entry != null && entry.length > 0) {
+                commonTypesMap.put(entry[0], entry);
+            }
+        }
         try {
             extensibleEnumIface = Class.forName("me.eigenraven.lwjgl3ify.IExtensibleEnum");
             Class<?> unsafeHacks = Class.forName("me.eigenraven.lwjgl3ify.UnsafeHacks");

@@ -204,6 +204,7 @@ public class Keyboard {
     public static Queue<KeyEvent> eventQueue = new ArrayBlockingQueue<>(256);
     private static final String[] unlocalizedKeyNameMiniLut = new String[256];
     private static final KeyEvent EMPTY_KEY_EVENT = new KeyEvent(0, 0, '\0', KeyState.RELEASE, 0L);
+    private static volatile KeyEvent currentEvent = EMPTY_KEY_EVENT;
     private static volatile boolean sdlKeyNamesPopulated = false;
 
     static {
@@ -290,16 +291,23 @@ public class Keyboard {
     private static void enqueueEventSafe(KeyEvent event) {
         synchronized (eventQueue) {
             if (eventQueue.offer(event)) {
+                if (eventQueue.size() == 1) {
+                    currentEvent = event;
+                }
                 return;
             }
             while (eventQueue.size() > 1) {
                 // Drop oldest queued event so key releases and new input are never lost
                 eventQueue.poll();
                 if (eventQueue.offer(event)) {
-                    return;
+                    break;
                 }
             }
-            eventQueue.offer(event);
+            if (eventQueue.isEmpty()) {
+                eventQueue.offer(event);
+            }
+            final KeyEvent head = eventQueue.peek();
+            currentEvent = head != null ? head : EMPTY_KEY_EVENT;
         }
     }
 
@@ -437,10 +445,8 @@ public class Keyboard {
     }
 
     private static KeyEvent peekCurrentEvent() {
-        synchronized (eventQueue) {
-            final KeyEvent ev = eventQueue.peek();
-            return ev != null ? ev : EMPTY_KEY_EVENT;
-        }
+        final KeyEvent ev = currentEvent;
+        return ev != null ? ev : EMPTY_KEY_EVENT;
     }
 
     public static boolean isRepeatEvent() {
@@ -452,6 +458,8 @@ public class Keyboard {
             boolean next = eventQueue.size() > 1;
             if (next) {
                 eventQueue.poll();
+                final KeyEvent head = eventQueue.peek();
+                currentEvent = head != null ? head : EMPTY_KEY_EVENT;
             }
             return next;
         }

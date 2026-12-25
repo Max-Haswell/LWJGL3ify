@@ -38,7 +38,6 @@ public class Project extends Util {
     private static final FloatBuffer matrix = BufferUtils.createFloatBuffer(16);
     private static final FloatBuffer finalMatrix = BufferUtils.createFloatBuffer(16);
 
-    private static final FloatBuffer tempMatrix = BufferUtils.createFloatBuffer(16);
     private static final float[] in = new float[4];
     private static final float[] out = new float[4];
 
@@ -63,11 +62,31 @@ public class Project extends Util {
      * @param out
      */
     private static void __gluMultMatrixVecf(FloatBuffer m, float[] in, float[] out) {
-        for (int i = 0; i < 4; i++) {
-            out[i] = in[0] * m.get(m.position() + 0 * 4 + i) + in[1] * m.get(m.position() + 1 * 4 + i)
-                + in[2] * m.get(m.position() + 2 * 4 + i)
-                + in[3] * m.get(m.position() + 3 * 4 + i);
-        }
+        final int mPos = m.position();
+        final float in0 = in[0];
+        final float in1 = in[1];
+        final float in2 = in[2];
+        final float in3 = in[3];
+        final float m00 = m.get(mPos);
+        final float m10 = m.get(mPos + 4);
+        final float m20 = m.get(mPos + 8);
+        final float m30 = m.get(mPos + 12);
+        final float m01 = m.get(mPos + 1);
+        final float m11 = m.get(mPos + 5);
+        final float m21 = m.get(mPos + 9);
+        final float m31 = m.get(mPos + 13);
+        final float m02 = m.get(mPos + 2);
+        final float m12 = m.get(mPos + 6);
+        final float m22 = m.get(mPos + 10);
+        final float m32 = m.get(mPos + 14);
+        final float m03 = m.get(mPos + 3);
+        final float m13 = m.get(mPos + 7);
+        final float m23 = m.get(mPos + 11);
+        final float m33 = m.get(mPos + 15);
+        out[0] = in0 * m00 + in1 * m10 + in2 * m20 + in3 * m30;
+        out[1] = in0 * m01 + in1 * m11 + in2 * m21 + in3 * m31;
+        out[2] = in0 * m02 + in1 * m12 + in2 * m22 + in3 * m32;
+        out[3] = in0 * m03 + in1 * m13 + in2 * m23 + in3 * m33;
     }
 
     /**
@@ -79,12 +98,15 @@ public class Project extends Util {
     private static boolean __gluInvertMatrixf(FloatBuffer src, FloatBuffer inverse) {
         int i, j, k, swap;
         float t;
-        FloatBuffer temp = Project.tempMatrix;
+        final int srcPos = src.position();
+        final int invPos = inverse.position();
+        final float[] temp = new float[16];
+        final float[] inv = new float[] { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 1.0f };
 
         for (i = 0; i < 16; i++) {
-            temp.put(i, src.get(i + src.position()));
+            temp[i] = src.get(i + srcPos);
         }
-        __gluMakeIdentityf(inverse);
 
         for (i = 0; i < 4; i++) {
             /*
@@ -95,7 +117,7 @@ public class Project extends Util {
                 /*
                  * if (fabs(temp[j][i]) > fabs(temp[i][i])) { swap = j;
                  */
-                if (Math.abs(temp.get(j * 4 + i)) > Math.abs(temp.get(i * 4 + i))) {
+                if (Math.abs(temp[j * 4 + i]) > Math.abs(temp[i * 4 + i])) {
                     swap = j;
                 }
             }
@@ -104,20 +126,21 @@ public class Project extends Util {
                 /*
                  * * Swap rows.
                  */
+                final int rowI = i * 4;
+                final int rowSwap = swap * 4;
                 for (k = 0; k < 4; k++) {
-                    t = temp.get(i * 4 + k);
-                    temp.put(i * 4 + k, temp.get(swap * 4 + k));
-                    temp.put(swap * 4 + k, t);
+                    t = temp[rowI + k];
+                    temp[rowI + k] = temp[rowSwap + k];
+                    temp[rowSwap + k] = t;
 
-                    t = inverse.get(i * 4 + k);
-                    inverse.put(i * 4 + k, inverse.get(swap * 4 + k));
-                    // inverse.put((i << 2) + k, inverse.get((swap << 2) + k));
-                    inverse.put(swap * 4 + k, t);
-                    // inverse.put((swap << 2) + k, t);
+                    t = inv[rowI + k];
+                    inv[rowI + k] = inv[rowSwap + k];
+                    inv[rowSwap + k] = t;
                 }
             }
 
-            if (temp.get(i * 4 + i) == 0) {
+            final int pivotIdx = i * 4 + i;
+            if (temp[pivotIdx] == 0) {
                 /*
                  * * No non-zero pivot. The matrix is singular, which shouldn't * happen. This means the user gave us a
                  * bad matrix.
@@ -125,23 +148,27 @@ public class Project extends Util {
                 return false;
             }
 
-            t = temp.get(i * 4 + i);
+            final int rowI = i * 4;
+            t = temp[pivotIdx];
             for (k = 0; k < 4; k++) {
-                temp.put(i * 4 + k, temp.get(i * 4 + k) / t);
-                inverse.put(i * 4 + k, inverse.get(i * 4 + k) / t);
+                temp[rowI + k] /= t;
+                inv[rowI + k] /= t;
             }
             for (j = 0; j < 4; j++) {
                 if (j != i) {
-                    t = temp.get(j * 4 + i);
-                    for (k = 0; k < 4; k++) {
-                        temp.put(j * 4 + k, temp.get(j * 4 + k) - temp.get(i * 4 + k) * t);
-                        inverse.put(j * 4 + k, inverse.get(j * 4 + k) - inverse.get(i * 4 + k) * t);
-                        /*
-                         * inverse.put( (j << 2) + k, inverse.get((j << 2) + k) - inverse.get((i << 2) + k) * t);
-                         */
+                    final int rowJ = j * 4;
+                    t = temp[rowJ + i];
+                    if (t != 0.0f) {
+                        for (k = 0; k < 4; k++) {
+                            temp[rowJ + k] -= temp[rowI + k] * t;
+                            inv[rowJ + k] -= inv[rowI + k] * t;
+                        }
                     }
                 }
             }
+        }
+        for (i = 0; i < 16; i++) {
+            inverse.put(invPos + i, inv[i]);
         }
         return true;
     }
@@ -152,14 +179,19 @@ public class Project extends Util {
      * @param r
      */
     private static void __gluMultMatricesf(FloatBuffer a, FloatBuffer b, FloatBuffer r) {
+        final int aPos = a.position();
+        final int bPos = b.position();
+        final int rPos = r.position();
         for (int i = 0; i < 4; i++) {
+            final int aRow = aPos + (i << 2);
+            final float a0 = a.get(aRow);
+            final float a1 = a.get(aRow + 1);
+            final float a2 = a.get(aRow + 2);
+            final float a3 = a.get(aRow + 3);
+            final int rRow = rPos + (i << 2);
             for (int j = 0; j < 4; j++) {
-                r.put(
-                    r.position() + i * 4 + j,
-                    a.get(a.position() + i * 4 + 0) * b.get(b.position() + 0 * 4 + j)
-                        + a.get(a.position() + i * 4 + 1) * b.get(b.position() + 1 * 4 + j)
-                        + a.get(a.position() + i * 4 + 2) * b.get(b.position() + 2 * 4 + j)
-                        + a.get(a.position() + i * 4 + 3) * b.get(b.position() + 3 * 4 + j));
+                final int bCol = bPos + j;
+                r.put(rRow + j, a0 * b.get(bCol) + a1 * b.get(bCol + 4) + a2 * b.get(bCol + 8) + a3 * b.get(bCol + 12));
             }
         }
     }
@@ -285,8 +317,9 @@ public class Project extends Util {
         in[2] = in[2] * in[3] + 0.5f;
 
         // Map x,y to viewport
-        win_pos.put(0, in[0] * viewport.get(viewport.position() + 2) + viewport.get(viewport.position() + 0));
-        win_pos.put(1, in[1] * viewport.get(viewport.position() + 3) + viewport.get(viewport.position() + 1));
+        final int vpPos = viewport.position();
+        win_pos.put(0, in[0] * viewport.get(vpPos + 2) + viewport.get(vpPos));
+        win_pos.put(1, in[1] * viewport.get(vpPos + 3) + viewport.get(vpPos + 1));
         win_pos.put(2, in[2]);
 
         return true;
@@ -318,8 +351,9 @@ public class Project extends Util {
         in[3] = 1.0f;
 
         // Map x and y from window coordinates
-        in[0] = (in[0] - viewport.get(viewport.position() + 0)) / viewport.get(viewport.position() + 2);
-        in[1] = (in[1] - viewport.get(viewport.position() + 1)) / viewport.get(viewport.position() + 3);
+        final int vpPos = viewport.position();
+        in[0] = (in[0] - viewport.get(vpPos)) / viewport.get(vpPos + 2);
+        in[1] = (in[1] - viewport.get(vpPos + 1)) / viewport.get(vpPos + 3);
 
         // Map to range -1 to 1
         in[0] = in[0] * 2 - 1;
@@ -332,9 +366,10 @@ public class Project extends Util {
 
         out[3] = 1.0f / out[3];
 
-        obj_pos.put(obj_pos.position() + 0, out[0] * out[3]);
-        obj_pos.put(obj_pos.position() + 1, out[1] * out[3]);
-        obj_pos.put(obj_pos.position() + 2, out[2] * out[3]);
+        final int objPos = obj_pos.position();
+        obj_pos.put(objPos, out[0] * out[3]);
+        obj_pos.put(objPos + 1, out[1] * out[3]);
+        obj_pos.put(objPos + 2, out[2] * out[3]);
 
         return true;
     }
@@ -353,11 +388,12 @@ public class Project extends Util {
             return;
         }
 
+        final int vpPos = viewport.position();
         /* Translate and scale the picked region to the entire window */
         glTranslatef(
-            (viewport.get(viewport.position() + 2) - 2 * (x - viewport.get(viewport.position() + 0))) / deltaX,
-            (viewport.get(viewport.position() + 3) - 2 * (y - viewport.get(viewport.position() + 1))) / deltaY,
+            (viewport.get(vpPos + 2) - 2 * (x - viewport.get(vpPos))) / deltaX,
+            (viewport.get(vpPos + 3) - 2 * (y - viewport.get(vpPos + 1))) / deltaY,
             0);
-        glScalef(viewport.get(viewport.position() + 2) / deltaX, viewport.get(viewport.position() + 3) / deltaY, 1.0f);
+        glScalef(viewport.get(vpPos + 2) / deltaX, viewport.get(vpPos + 3) / deltaY, 1.0f);
     }
 }
