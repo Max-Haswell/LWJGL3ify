@@ -142,10 +142,21 @@ jobs:
 
       - name: Verify built artifacts
         if: steps.ver.outputs.skip != 'true'
+        env:
+          MOD_VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          ls -lh ./build/libs/ ./build/distributions/
-          test -n "$(find ./build/libs -maxdepth 1 -name '*.jar' -print -quit)"
-          test -n "$(find ./build/distributions -maxdepth 1 -name '*.zip' -print -quit)"
+          set -euo pipefail
+          JAR_PATH="./build/libs/lwjgl3ify-${MOD_VERSION}.jar"
+          if [[ ! -f "${JAR_PATH}" ]]; then
+            echo "Expected ${JAR_PATH} not found; listing ./build/libs:"
+            ls -lh ./build/libs/
+            JAR_PATH="$(find ./build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-*.jar' -print -quit)"
+          fi
+          test -n "${JAR_PATH}" && test -f "${JAR_PATH}"
+          mkdir -p ./release-assets
+          cp "${JAR_PATH}" "./release-assets/LWJGL3ify-${RELEASE_TAG}.jar"
+          ls -lh ./release-assets/
 
       - name: Create and push git tag
         if: steps.ver.outputs.skip != 'true' && steps.ver.outputs.create_tag == 'true'
@@ -156,7 +167,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
-            git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG} (Java 27)"
+            git tag -a "${RELEASE_TAG}" -m "LWJGL3ify - ${RELEASE_TAG}"
             git push origin "refs/tags/${RELEASE_TAG}"
           fi
 
@@ -173,7 +184,7 @@ jobs:
             "/repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="${RELEASE_TAG}" \
             --jq '.body' > "${CHANGELOG_FILE}" 2>/dev/null; then
-            printf 'Automated Java 27 build and release `%s`.\n' "${RELEASE_TAG}" > "${CHANGELOG_FILE}"
+            printf 'LWJGL3ify - %s\n' "${RELEASE_TAG}" > "${CHANGELOG_FILE}"
           fi
 
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
@@ -181,9 +192,9 @@ jobs:
           fi
 
           gh release create "${RELEASE_TAG}" \
-            --title "LWJGL3ify ${RELEASE_TAG} (Java 27)" \
+            --title "LWJGL3ify - ${RELEASE_TAG}" \
             --notes-file "${CHANGELOG_FILE}" \
-            ./build/libs/*.jar ./build/libs/*.json ./build/distributions/*.zip
+            "./release-assets/LWJGL3ify-${RELEASE_TAG}.jar"
 
       - name: Publish to Maven (optional)
         if: >-
