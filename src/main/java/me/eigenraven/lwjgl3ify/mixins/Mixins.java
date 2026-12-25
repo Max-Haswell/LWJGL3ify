@@ -6,6 +6,8 @@ import com.gtnewhorizon.gtnhmixins.builders.IMixins;
 import com.gtnewhorizon.gtnhmixins.builders.MixinBuilder;
 
 import me.eigenraven.lwjgl3ify.core.Config;
+import me.eigenraven.lwjgl3ify.rfb.EarlyConfig;
+import me.eigenraven.lwjgl3ify.textures.NativeBackedImage;
 
 public enum Mixins implements IMixins {
 
@@ -20,7 +22,15 @@ public enum Mixins implements IMixins {
     STB_TEXTURE_LOADING(
         new MixinBuilder()
             .addClientMixins("game.MixinTextureAtlasSprite", "game.MixinTextureMap")
-            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_LOADING)),
+            .addExcludedMod(TargetedMod.FALSETWEAKS)
+            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_LOADING
+                && !lwjgl3ify$isFalseTweaksActive()
+                && NativeBackedImage.isSpngCpuSupported())),
+    NNBSP_SPACE_FIX(
+        new MixinBuilder("Fix narrow no-break space (U+202F) rendering in world timestamps and text")
+            .addClientMixins(
+                "game.MixinGuiSelectWorld",
+                "game.MixinFontRenderer")),
     TEXT_FIELD_SDL_INPUT(
         new MixinBuilder()
             .addClientMixins(
@@ -96,19 +106,28 @@ public enum Mixins implements IMixins {
         new MixinBuilder()
             .addClientMixins("game.MixinStitcher")
             .addExcludedMod(TargetedMod.FASTCRAFT_ANY)
-            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_STITCHING)),
+            .addExcludedMod(TargetedMod.FALSETWEAKS)
+            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_STITCHING && !lwjgl3ify$isFalseTweaksActive())),
     STB_TEXTURE_STITCHING_FORCE(
         new MixinBuilder()
             .addClientMixins("game.MixinStitcher")
             .addRequiredMod(TargetedMod.FASTCRAFT_ANY)
-            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_STITCHING && Config.MIXIN_STBI_IGNORE_FASTCRAFT)),
+            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_STITCHING
+                && Config.MIXIN_STBI_IGNORE_FASTCRAFT
+                && !lwjgl3ify$isFalseTweaksActive())),
     STB_TEXTURE_STITCHING_FOR_FASCRAFT(
         new MixinBuilder()
             .addClientMixins("game.MixinStitcher")
             .addRequiredMod(TargetedMod.FASTCRAFT_1_25)
             .addRequiredMod(TargetedMod.OPTIFINE)
-            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_STITCHING && !Config.MIXIN_STBI_IGNORE_FASTCRAFT));
+            .setApplyIf(() -> Config.MIXIN_STBI_TEXTURE_STITCHING
+                && !Config.MIXIN_STBI_IGNORE_FASTCRAFT
+                && !lwjgl3ify$isFalseTweaksActive()));
     // spotless:on
+
+    private static boolean lwjgl3ify$isFalseTweaksActive() {
+        return !Config.MIXIN_STBI_IGNORE_FALSETWEAKS && EarlyConfig.FALSETWEAKS_DETECTED;
+    }
 
     private final MixinBuilder builder;
 

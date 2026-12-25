@@ -55,6 +55,52 @@ public class KeyCodes {
      */
     public static final int LWJGL_KEY_OEM_102 = 0x56;
 
+    public static boolean isModifierKeycode(int sdlKeycode) {
+        return switch (sdlKeycode) {
+            case SDLK_LCTRL, SDLK_RCTRL, SDLK_LSHIFT, SDLK_RSHIFT,
+                SDLK_LALT, SDLK_RALT, SDLK_LGUI, SDLK_RGUI -> true;
+            default -> false;
+        };
+    }
+
+    public static boolean isLwjglModifier(int lwjglKeyCode) {
+        return switch (lwjglKeyCode) {
+            case Keyboard.KEY_LCONTROL, Keyboard.KEY_RCONTROL,
+                Keyboard.KEY_LSHIFT, Keyboard.KEY_RSHIFT,
+                Keyboard.KEY_LMENU, Keyboard.KEY_RMENU,
+                Keyboard.KEY_LMETA, Keyboard.KEY_RMETA -> true;
+            default -> false;
+        };
+    }
+
+    public static int sdlKeycodeToSdlModMask(int sdlKeycode) {
+        return switch (sdlKeycode) {
+            case SDLK_LCTRL -> SDL_KMOD_LCTRL;
+            case SDLK_RCTRL -> SDL_KMOD_RCTRL;
+            case SDLK_LSHIFT -> SDL_KMOD_LSHIFT;
+            case SDLK_RSHIFT -> SDL_KMOD_RSHIFT;
+            case SDLK_LALT -> SDL_KMOD_LALT;
+            case SDLK_RALT -> SDL_KMOD_RALT;
+            case SDLK_LGUI -> SDL_KMOD_LGUI;
+            case SDLK_RGUI -> SDL_KMOD_RGUI;
+            default -> SDL_KMOD_NONE;
+        };
+    }
+
+    public static int lwjglModifierToSdlModMask(int lwjglKeyCode) {
+        return switch (lwjglKeyCode) {
+            case Keyboard.KEY_LCONTROL -> SDL_KMOD_LCTRL;
+            case Keyboard.KEY_RCONTROL -> SDL_KMOD_RCTRL;
+            case Keyboard.KEY_LSHIFT -> SDL_KMOD_LSHIFT;
+            case Keyboard.KEY_RSHIFT -> SDL_KMOD_RSHIFT;
+            case Keyboard.KEY_LMENU -> SDL_KMOD_LALT;
+            case Keyboard.KEY_RMENU -> SDL_KMOD_RALT;
+            case Keyboard.KEY_LMETA -> SDL_KMOD_LGUI;
+            case Keyboard.KEY_RMETA -> SDL_KMOD_RGUI;
+            default -> SDL_KMOD_NONE;
+        };
+    }
+
     public static int sdlKeycodeToLwjgl(int sdlKeycode) {
         return switch (sdlKeycode) {
             case SDLK_UNKNOWN, -1 -> Keyboard.KEY_UNLABELED;

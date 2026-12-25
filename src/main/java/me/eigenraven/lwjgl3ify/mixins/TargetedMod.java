@@ -33,6 +33,8 @@ public enum TargetedMod implements ITargetMod {
             return false;
         })),
     FASTCRAFT_ANY(new TargetModBuilder().setCoreModClass("fastcraft.Tweaker")),
+    FALSETWEAKS(new TargetModBuilder().setCoreModClass("com.falsepattern.falsetweaks.asm.CoreLoadingPlugin")
+        .setModId("falsetweaks")),
     OPTIFINE(new TargetModBuilder().setCoreModClass("optifine.OptiFineForgeTweaker")),
     XAEROS_MINIMAP(new TargetModBuilder().setModId("XaeroMinimap")),
     XAEROS_WORLDMAP(new TargetModBuilder().setModId("XaeroWorldMap")),

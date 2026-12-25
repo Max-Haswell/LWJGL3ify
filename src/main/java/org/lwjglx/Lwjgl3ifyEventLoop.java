@@ -15,6 +15,7 @@ import org.lwjgl.sdl.SDL_KeyboardEvent;
 import org.lwjgl.sdl.SDL_MouseButtonEvent;
 import org.lwjgl.sdl.SDL_MouseMotionEvent;
 import org.lwjgl.sdl.SDL_MouseWheelEvent;
+import org.lwjgl.sdl.SDL_TextEditingEvent;
 import org.lwjgl.sdl.SDL_TextInputEvent;
 import org.lwjgl.sdl.SDL_WindowEvent;
 import org.lwjglx.input.KeyCodes;
@@ -25,6 +26,7 @@ import org.lwjglx.opengl.Display;
 import me.eigenraven.lwjgl3ify.Lwjgl3ify;
 import me.eigenraven.lwjgl3ify.api.InputEvents;
 import me.eigenraven.lwjgl3ify.client.MainThreadExec;
+import me.eigenraven.lwjgl3ify.client.TextFieldHandler;
 import me.eigenraven.lwjgl3ify.core.Config;
 
 /**
@@ -44,6 +46,7 @@ public class Lwjgl3ifyEventLoop {
     public static final SDL_WindowEvent windowEvent = event.window();
     public static final SDL_KeyboardEvent keyEvent = event.key();
     public static final SDL_TextInputEvent textEvent = event.text();
+    public static final SDL_TextEditingEvent textEditingEvent = event.edit();
     public static final SDL_MouseMotionEvent mouseMotionEvent = event.motion();
     public static final SDL_MouseButtonEvent mouseButtonEvent = event.button();
     public static final SDL_MouseWheelEvent mouseWheelEvent = event.wheel();
@@ -106,6 +109,9 @@ public class Lwjgl3ifyEventLoop {
                     case SDL_EVENT_TEXT_INPUT -> {
                         handleTextEvent();
                     }
+                    case SDL_EVENT_TEXT_EDITING -> {
+                        handleTextEditingEvent();
+                    }
                     default -> {}
                 }
             }
@@ -136,7 +142,12 @@ public class Lwjgl3ifyEventLoop {
         final long keyNamePtr = nSDL_GetKeyName(keyCode);
         final int rawKeyCode = SDL_GetKeyFromScancode(scanCode, kmods, false);
         final int lwjgl2KeyCode = KeyCodes.sdlKeycodeToLwjgl(keyCode);
-        final int lwjgl2ScanCode = KeyCodes.sdlScancodeToLwjgl(scanCode);
+        final int rawLwjgl2ScanCode = KeyCodes.sdlScancodeToLwjgl(scanCode);
+        // When a non-modifier key is remapped to a modifier (e.g. Caps Lock -> Left Ctrl on Linux/Wayland),
+        // report the modifier key code as both key and scancode so keybindings and modifier checks match it.
+        final int lwjgl2ScanCode = (KeyCodes.isModifierKeycode(keyCode) && lwjgl2KeyCode != Keyboard.KEY_NONE)
+            ? lwjgl2KeyCode
+            : rawLwjgl2ScanCode;
 
         if (Config.DEBUG_PRINT_KEY_EVENTS) {
             Lwjgl3ify.LOG.info(
@@ -249,5 +260,17 @@ public class Lwjgl3ifyEventLoop {
         InputEvents.injectTextEvent(new InputEvents.TextEvent(text));
         text.codePoints()
             .forEach(cp -> Keyboard.addCharEvent(Keyboard.KEY_NONE, cp));
+    }
+
+    private static void handleTextEditingEvent() {
+        final String text = textEditingEvent.textString();
+        final int start = textEditingEvent.start();
+        final int length = textEditingEvent.length();
+        if (Config.DEBUG_PRINT_KEY_EVENTS) {
+            Lwjgl3ify.LOG.info("[DEBUG-IME] text:<{}> start:{} length:{}", text, start, length);
+        }
+        final InputEvents.TextEditingEvent ev = new InputEvents.TextEditingEvent(text, start, length);
+        TextFieldHandler.onTextEditingEvent(ev);
+        InputEvents.injectTextEditingEvent(ev);
     }
 }
