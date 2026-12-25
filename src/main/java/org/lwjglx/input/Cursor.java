@@ -24,7 +24,6 @@ import java.nio.IntBuffer;
 import net.minecraft.util.MathHelper;
 
 import org.lwjgl.sdl.SDL_Surface;
-import org.lwjgl.system.MemoryStack;
 import org.lwjglx.Sys;
 
 import me.eigenraven.lwjgl3ify.client.MainThreadExec;
@@ -53,7 +52,7 @@ public class Cursor {
     /** Index into list of cursors */
     private int index;
 
-    private boolean destroyed;
+    private volatile boolean destroyed;
 
     private long sdlCursor;
     private SDL_Surface sdlSurface;
@@ -74,29 +73,62 @@ public class Cursor {
      */
     public Cursor(int width, int height, int xHotspot, int yHotspot, int numImages, IntBuffer images,
         IntBuffer delays) {
-        final int pixels = width * height;
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Cursor dimensions must be positive: " + width + "x" + height);
+        }
         if (numImages < 1) {
             throw new IllegalArgumentException("There must be at least 1 cursor image");
         }
+        if (images == null) {
+            throw new IllegalArgumentException("Cursor image buffer must not be null");
+        }
+        final int pixels = width * height;
         if (images.remaining() < pixels) {
             throw new IllegalArgumentException("Not enough pixels in the cursor image");
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            sdlSurface = Sys.checkSdl(SDL_CreateSurface(width, height, SDL_PIXELFORMAT_BGRA32));
-            Sys.checkSdl(SDL_LockSurface(sdlSurface));
-            final IntBuffer targetInts = sdlSurface.pixels()
-                .asIntBuffer();
-            for (int i = 0; i < pixels; i++) {
-                targetInts.put(i, images.get(i));
+        final IntBuffer srcCopy = images.duplicate();
+        MainThreadExec.runOnMainThread(() -> {
+            SDL_Surface surface = null;
+            try {
+                surface = Sys.checkSdl(SDL_CreateSurface(width, height, SDL_PIXELFORMAT_BGRA32));
+                Sys.checkSdl(SDL_LockSurface(surface));
+                try {
+                    final IntBuffer targetInts = surface.pixels()
+                        .asIntBuffer();
+                    final int rowStrideInts = surface.pitch() / 4;
+                    final int srcBase = srcCopy.position();
+                    if (rowStrideInts == width) {
+                        for (int i = 0; i < pixels; i++) {
+                            targetInts.put(i, srcCopy.get(srcBase + i));
+                        }
+                    } else {
+                        for (int y = 0; y < height; y++) {
+                            final int srcRow = srcBase + y * width;
+                            final int dstRow = y * rowStrideInts;
+                            for (int x = 0; x < width; x++) {
+                                targetInts.put(dstRow + x, srcCopy.get(srcRow + x));
+                            }
+                        }
+                    }
+                } finally {
+                    SDL_UnlockSurface(surface);
+                }
+                SDL_FlipSurface(surface, SDL_FLIP_VERTICAL);
+                sdlCursor = Sys.checkSdl(
+                    SDL_CreateColorCursor(
+                        surface,
+                        MathHelper.clamp_int(xHotspot, 0, width - 1),
+                        MathHelper.clamp_int(height - 1 - yHotspot, 0, height - 1)));
+                // SDL_CreateColorCursor copies the pixel data into the native cursor; free temporary surface
+                SDL_DestroySurface(surface);
+                surface = null;
+            } catch (Throwable t) {
+                if (surface != null) {
+                    SDL_DestroySurface(surface);
+                }
+                throw t;
             }
-            SDL_UnlockSurface(sdlSurface);
-            SDL_FlipSurface(sdlSurface, SDL_FLIP_VERTICAL);
-            sdlCursor = Sys.checkSdl(
-                SDL_CreateColorCursor(
-                    sdlSurface,
-                    MathHelper.clamp_int(xHotspot, 0, width - 1),
-                    MathHelper.clamp_int(height - 1 - yHotspot, 0, height - 1)));
-        }
+        });
     }
 
     /**
@@ -135,7 +167,7 @@ public class Cursor {
      */
     Object getHandle() {
         checkValid();
-        return cursors[index].cursorHandle;
+        return sdlCursor;
     }
 
     private void checkValid() {
@@ -146,17 +178,27 @@ public class Cursor {
      * Destroy the native cursor. If the cursor is current, the current native cursor is set to null (the default OS
      * cursor)
      */
-    public void destroy() {
+    public synchronized void destroy() {
+        if (destroyed) {
+            return;
+        }
+        destroyed = true;
         if (Mouse.getNativeCursor() == this) {
             Mouse.setNativeCursor(null);
         }
-        if (sdlCursor != 0) {
-            SDL_DestroyCursor(sdlCursor);
-            sdlCursor = 0;
-        }
-        if (sdlSurface != null) {
-            SDL_DestroySurface(sdlSurface);
-            sdlSurface = null;
+        final long cursorToDestroy = sdlCursor;
+        final SDL_Surface surfaceToDestroy = sdlSurface;
+        sdlCursor = 0L;
+        sdlSurface = null;
+        if (cursorToDestroy != 0L || surfaceToDestroy != null) {
+            MainThreadExec.runOnMainThread(() -> {
+                if (cursorToDestroy != 0L) {
+                    SDL_DestroyCursor(cursorToDestroy);
+                }
+                if (surfaceToDestroy != null) {
+                    SDL_DestroySurface(surfaceToDestroy);
+                }
+            });
         }
     }
 
@@ -165,7 +207,9 @@ public class Cursor {
      */
     protected void setTimeout() {
         checkValid();
-        cursors[index].timeout = System.currentTimeMillis() + cursors[index].delay;
+        if (cursors != null && index >= 0 && index < cursors.length) {
+            cursors[index].timeout = System.currentTimeMillis() + cursors[index].delay;
+        }
     }
 
     /**
@@ -175,7 +219,7 @@ public class Cursor {
      */
     protected boolean hasTimedOut() {
         checkValid();
-        return cursors.length > 1 && cursors[index].timeout < System.currentTimeMillis();
+        return cursors != null && cursors.length > 1 && cursors[index].timeout < System.currentTimeMillis();
     }
 
     /**
@@ -183,7 +227,9 @@ public class Cursor {
      */
     protected void nextCursor() {
         checkValid();
-        index = ++index % cursors.length;
+        if (cursors != null && cursors.length > 0) {
+            index = ++index % cursors.length;
+        }
     }
 
     /**

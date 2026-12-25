@@ -18,19 +18,35 @@ public class UnsafeHacks {
     private static final sun.misc.Unsafe UNSAFE;
 
     static {
+        sun.misc.Unsafe found = null;
         try {
             final Field theUnsafe = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
             theUnsafe.setAccessible(true);
-            UNSAFE = (sun.misc.Unsafe) theUnsafe.get(null);
-        } catch (IllegalAccessException | NoSuchFieldException e) {
-            throw new RuntimeException("BARF!", e);
+            found = (sun.misc.Unsafe) theUnsafe.get(null);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            System.err.println(
+                "[lwjgl3ify] Failed to obtain sun.misc.Unsafe. Ensure --sun-misc-unsafe-memory-access=allow is passed on Java 23+ (including Java 27). Cause: "
+                    + e);
         }
+        UNSAFE = found;
+    }
+
+    public static boolean isUnsafeAvailable() {
+        return UNSAFE != null;
+    }
+
+    private static sun.misc.Unsafe requireUnsafe() {
+        if (UNSAFE == null) {
+            throw new IllegalStateException(
+                "sun.misc.Unsafe is unavailable. On Java 23+ (including Java 27), pass --sun-misc-unsafe-memory-access=allow.");
+        }
+        return UNSAFE;
     }
 
     @SuppressWarnings("unchecked")
     public static <T> T newInstance(Class<T> clazz) {
         try {
-            return (T) UNSAFE.allocateInstance(clazz);
+            return (T) requireUnsafe().allocateInstance(clazz);
         } catch (InstantiationException e) {
             throw new RuntimeException(e);
         }
@@ -38,46 +54,50 @@ public class UnsafeHacks {
 
     @SuppressWarnings("unchecked")
     public static <T> T getField(Field field, Object object) {
+        final sun.misc.Unsafe unsafe = requireUnsafe();
         if (object == null) {
-            long offset = UNSAFE.staticFieldOffset(field);
-            Object base = UNSAFE.staticFieldBase(field);
-            return (T) UNSAFE.getObject(base, offset);
+            long offset = unsafe.staticFieldOffset(field);
+            Object base = unsafe.staticFieldBase(field);
+            return (T) unsafe.getObjectVolatile(base, offset);
         } else {
-            long offset = UNSAFE.objectFieldOffset(field);
-            return (T) UNSAFE.getObject(object, offset);
+            long offset = unsafe.objectFieldOffset(field);
+            return (T) unsafe.getObjectVolatile(object, offset);
         }
     }
 
     public static void setField(Field data, Object object, Object value) {
+        final sun.misc.Unsafe unsafe = requireUnsafe();
         if (object == null) {
-            long offset = UNSAFE.staticFieldOffset(data);
-            Object base = UNSAFE.staticFieldBase(data);
-            UNSAFE.putObject(base, offset, value);
+            long offset = unsafe.staticFieldOffset(data);
+            Object base = unsafe.staticFieldBase(data);
+            unsafe.putObjectVolatile(base, offset, value);
         } else {
-            long offset = UNSAFE.objectFieldOffset(data);
-            UNSAFE.putObject(object, offset, value);
+            long offset = unsafe.objectFieldOffset(data);
+            unsafe.putObjectVolatile(object, offset, value);
         }
     }
 
     public static int getIntField(Field field, Object object) {
+        final sun.misc.Unsafe unsafe = requireUnsafe();
         if (object == null) {
-            long offset = UNSAFE.staticFieldOffset(field);
-            Object base = UNSAFE.staticFieldBase(field);
-            return UNSAFE.getInt(base, offset);
+            long offset = unsafe.staticFieldOffset(field);
+            Object base = unsafe.staticFieldBase(field);
+            return unsafe.getIntVolatile(base, offset);
         } else {
-            long offset = UNSAFE.objectFieldOffset(field);
-            return UNSAFE.getInt(object, offset);
+            long offset = unsafe.objectFieldOffset(field);
+            return unsafe.getIntVolatile(object, offset);
         }
     }
 
     public static void setIntField(Field data, Object object, int value) {
+        final sun.misc.Unsafe unsafe = requireUnsafe();
         if (object == null) {
-            long offset = UNSAFE.staticFieldOffset(data);
-            Object base = UNSAFE.staticFieldBase(data);
-            UNSAFE.putInt(base, offset, value);
+            long offset = unsafe.staticFieldOffset(data);
+            Object base = unsafe.staticFieldBase(data);
+            unsafe.putIntVolatile(base, offset, value);
         } else {
-            long offset = UNSAFE.objectFieldOffset(data);
-            UNSAFE.putInt(object, offset, value);
+            long offset = unsafe.objectFieldOffset(data);
+            unsafe.putIntVolatile(object, offset, value);
         }
     }
 
@@ -95,5 +115,6 @@ public class UnsafeHacks {
     public static void cleanEnumCache(Class<? extends Enum<?>> enumClass) throws Exception {
         findField(Class.class, "enumConstantDirectory").ifPresent(f -> setField(f, enumClass, null));
         findField(Class.class, "enumConstants").ifPresent(f -> setField(f, enumClass, null));
+        findField(Class.class, "enumVars").ifPresent(f -> setField(f, enumClass, null));
     }
 }

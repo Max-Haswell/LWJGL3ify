@@ -29,23 +29,23 @@ import org.lwjglx.Sys;
 public class Timer {
 
     // Record the timer resolution on classload
-    private static long resolution = Sys.getTimerResolution();
+    private static volatile long resolution = Math.max(1L, Sys.getTimerResolution());
 
     // Every so often we will re-query the timer resolution
     private static final int QUERY_INTERVAL = 50; // in calls to tick()
     private static int queryCount;
 
     // Globally keeps track of time for all instances of Timer
-    private static long currentTime;
+    private static volatile long currentTime;
 
     // When the timer was started
-    private long startTime;
+    private volatile long startTime;
 
     // The last time recorded by getTime()
-    private long lastTime;
+    private volatile long lastTime;
 
     // Whether the timer is paused
-    private boolean paused;
+    private volatile boolean paused;
 
     static {
         tick();
@@ -63,11 +63,16 @@ public class Timer {
      * @return the time in seconds, as a float
      */
     public float getTime() {
+        final long cur;
         if (!paused) {
-            lastTime = currentTime - startTime;
+            cur = currentTime - startTime;
+            lastTime = cur;
+        } else {
+            cur = lastTime;
         }
 
-        return (float) ((double) lastTime / (double) resolution);
+        final long res = resolution;
+        return (float) ((double) cur / (double) (res > 0L ? res : 1L));
     }
 
     /**
@@ -82,13 +87,16 @@ public class Timer {
      *
      * @see #resume()
      */
-    public void pause() {
-        paused = true;
+    public synchronized void pause() {
+        if (!paused) {
+            lastTime = currentTime - startTime;
+            paused = true;
+        }
     }
 
     /**
      * Reset the timer. Equivalent to set(0.0f);
-     * 
+     *
      * @see #set(float)
      */
     public void reset() {
@@ -97,21 +105,24 @@ public class Timer {
 
     /**
      * Resume the timer.
-     * 
+     *
      * @see #pause()
      */
-    public void resume() {
-        paused = false;
-        startTime = currentTime - lastTime;
+    public synchronized void resume() {
+        if (paused) {
+            startTime = currentTime - lastTime;
+            paused = false;
+        }
     }
 
     /**
      * Set the time of this timer
-     * 
+     *
      * @param newTime the new time, in seconds
      */
-    public void set(float newTime) {
-        long newTimeInTicks = (long) ((double) newTime * (double) resolution);
+    public synchronized void set(float newTime) {
+        final long res = resolution;
+        long newTimeInTicks = (long) ((double) newTime * (double) (res > 0L ? res : 1L));
         startTime = currentTime - newTimeInTicks;
         lastTime = newTimeInTicks;
     }
@@ -120,14 +131,17 @@ public class Timer {
      * Get the next time update from the system's hires timer. This method should be called once per main loop
      * iteration; all timers are updated simultaneously from it.
      */
-    public static void tick() {
+    public static synchronized void tick() {
         currentTime = Sys.getTime();
 
         // Periodically refresh the timer resolution:
         queryCount++;
         if (queryCount > QUERY_INTERVAL) {
             queryCount = 0;
-            resolution = Sys.getTimerResolution();
+            final long newRes = Sys.getTimerResolution();
+            if (newRes > 0L) {
+                resolution = newRes;
+            }
         }
     }
 

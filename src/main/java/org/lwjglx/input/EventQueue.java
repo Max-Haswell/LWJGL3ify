@@ -13,7 +13,7 @@ class EventQueue {
     private long lastDroppedMessageMs = 0;
 
     EventQueue(int maxEvents) {
-        this.maxEvents = maxEvents;
+        this.maxEvents = Math.max(2, maxEvents);
     }
 
     /**
@@ -52,7 +52,7 @@ class EventQueue {
         return true;
     }
 
-    int getEventCount() {
+    synchronized int getEventCount() {
         return eventCount;
     }
 
@@ -60,15 +60,15 @@ class EventQueue {
         return maxEvents;
     }
 
-    int getCurrentPos() {
+    synchronized int getCurrentPos() {
         return readEventPos;
     }
 
-    int getLastWrittenPos() {
+    synchronized int getLastWrittenPos() {
         return (writeEventPos + maxEvents - 1) % maxEvents;
     }
 
-    int getNextPos() {
+    synchronized int getNextPos() {
         return writeEventPos;
     }
 }

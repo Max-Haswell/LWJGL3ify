@@ -19,6 +19,9 @@ public class TransformHelper {
 
     @SuppressWarnings("unchecked")
     public static byte[] transform(LaunchClassLoader loader, String name, byte[] classBytes) throws Exception {
+        if (classBytes == null || loader == null || name == null) {
+            return classBytes;
+        }
         if (classLoaderExceptionsField == null) {
             classLoaderExceptionsField = loader.getClass()
                 .getDeclaredField("classLoaderExceptions");
@@ -31,19 +34,26 @@ public class TransformHelper {
         }
         Set<String> loaderExceptions = (Set<String>) classLoaderExceptionsField.get(loader);
         Set<String> xformerExceptions = (Set<String>) xformerExceptionsField.get(loader);
-        for (final String exception : loaderExceptions) {
-            if (name.startsWith(exception)) {
-                return classBytes;
+        if (loaderExceptions != null) {
+            for (final String exception : loaderExceptions) {
+                if (name.startsWith(exception)) {
+                    return classBytes;
+                }
             }
         }
-        for (final String exception : xformerExceptions) {
-            if (name.startsWith(exception)) {
-                return classBytes;
+        if (xformerExceptions != null) {
+            for (final String exception : xformerExceptions) {
+                if (name.startsWith(exception)) {
+                    return classBytes;
+                }
             }
         }
 
         for (final IClassTransformer xformer : loader.getTransformers()) {
             classBytes = xformer.transform(name, name, classBytes);
+            if (classBytes == null) {
+                return null;
+            }
         }
         classBytes = loader.runRfbTransformers(
             Main.getRfbTransformers(),

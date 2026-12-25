@@ -10,9 +10,11 @@ import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -92,69 +94,80 @@ public class Downloader {
                     "Unknown operating system " + SystemUtils.OS_NAME + ":" + SystemUtils.OS_ARCH);
             }
             final JsonElement versionRoot;
-            try (final InputStream is = Downloader.class.getResourceAsStream("version.json");
-                final BufferedInputStream bis = new BufferedInputStream(is);
-                final InputStreamReader rdr = new InputStreamReader(bis, StandardCharsets.UTF_8)) {
-                versionRoot = new JsonParser().parse(rdr);
+            try (final InputStream is = Downloader.class.getResourceAsStream("version.json")) {
+                if (is == null) {
+                    throw new IllegalStateException("Missing bundled relauncher metadata version.json");
+                }
+                try (final BufferedInputStream bis = new BufferedInputStream(is);
+                    final InputStreamReader rdr = new InputStreamReader(bis, StandardCharsets.UTF_8)) {
+                    versionRoot = new JsonParser().parse(rdr);
+                }
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
+            if (versionRoot == null || !versionRoot.isJsonObject()) {
+                throw new IllegalStateException("Invalid relauncher metadata version.json");
+            }
             final JsonArray libraries = versionRoot.getAsJsonObject()
                 .getAsJsonArray("libraries");
-            for (final JsonElement libraryR : libraries) {
-                final JsonObject elLibrary = libraryR.getAsJsonObject();
-                if (!passesRules(elLibrary, osFull)) {
-                    continue;
-                }
-                final String elGav = elLibrary.getAsJsonPrimitive("name")
-                    .getAsString();
-                if (elLibrary.has("downloads")) {
-                    final JsonObject elDownloads = elLibrary.getAsJsonObject("downloads");
-                    // URL artifact
-                    if (elDownloads.has("artifact")) {
-                        // No classifiers
-                        final JsonObject elArtifact = elDownloads.getAsJsonObject("artifact");
-                        addArtifactDownload(elGav, elArtifact, tasks);
-                    } else {
-                        // Classifiers
-                        final JsonObject elNatives = elLibrary.getAsJsonObject("natives");
-                        if (!elNatives.has(os)) {
-                            continue;
-                        }
-                        final String classifier = elNatives.getAsJsonPrimitive(os)
-                            .getAsString()
-                            .replace("${arch}", archBits);
-                        final JsonObject elClassifiers = elDownloads.getAsJsonObject("classifiers");
-                        if (!elClassifiers.has(classifier)) {
-                            throw new IllegalStateException(
-                                "Missing download for " + elGav + " classifier " + classifier);
-                        }
-                        final JsonObject elArtifact = elClassifiers.getAsJsonObject(classifier);
-                        final DownloadTask task = addArtifactDownload(elGav + ":" + classifier, elArtifact, tasks);
-                        nativePaths.add(task.targetLocation());
-                    }
-                } else {
-                    // Maven artifact
-                    final String elMavenUrl = elLibrary.getAsJsonPrimitive("url")
-                        .getAsString();
-                    final GavCoords gav = new GavCoords(elGav);
-                    if (gav.mArtifact.equals("lwjgl3ify")) {
+            if (libraries != null) {
+                for (final JsonElement libraryR : libraries) {
+                    final JsonObject elLibrary = libraryR.getAsJsonObject();
+                    if (!passesRules(elLibrary, osFull)) {
                         continue;
                     }
+                    final String elGav = elLibrary.getAsJsonPrimitive("name")
+                        .getAsString();
+                    if (elLibrary.has("downloads")) {
+                        final JsonObject elDownloads = elLibrary.getAsJsonObject("downloads");
+                        // URL artifact
+                        if (elDownloads.has("artifact")) {
+                            // No classifiers
+                            final JsonObject elArtifact = elDownloads.getAsJsonObject("artifact");
+                            addArtifactDownload(elGav, elArtifact, tasks);
+                        } else {
+                            // Classifiers
+                            final JsonObject elNatives = elLibrary.getAsJsonObject("natives");
+                            if (!elNatives.has(os)) {
+                                continue;
+                            }
+                            final String classifier = elNatives.getAsJsonPrimitive(os)
+                                .getAsString()
+                                .replace("${arch}", archBits);
+                            final JsonObject elClassifiers = elDownloads.getAsJsonObject("classifiers");
+                            if (!elClassifiers.has(classifier)) {
+                                throw new IllegalStateException(
+                                    "Missing download for " + elGav + " classifier " + classifier);
+                            }
+                            final JsonObject elArtifact = elClassifiers.getAsJsonObject(classifier);
+                            final DownloadTask task = addArtifactDownload(elGav + ":" + classifier, elArtifact, tasks);
+                            nativePaths.add(task.targetLocation());
+                        }
+                    } else {
+                        // Maven artifact
+                        final String elMavenUrl = elLibrary.getAsJsonPrimitive("url")
+                            .getAsString();
+                        final GavCoords gav = new GavCoords(elGav);
+                        if (gav.mArtifact.equals("lwjgl3ify")) {
+                            continue;
+                        }
 
-                    final String mURL = elMavenUrl + gav.mPath;
-                    final Path path = mavenCachePath.resolve(gav.mPath);
-                    final URL url = new URL(mURL);
-                    jarPaths.add(path);
-                    tasks.add(new DownloadTask(url, null, path));
+                        final String mURL = elMavenUrl + gav.mPath;
+                        final Path path = mavenCachePath.resolve(gav.mPath);
+                        final URL url = new URL(mURL);
+                        jarPaths.add(path);
+                        tasks.add(new DownloadTask(url, null, path));
+                    }
                 }
             }
 
             // Add the minecraft client download
-            final JsonObject elClientDownload = versionRoot.getAsJsonObject()
-                .getAsJsonObject("downloads")
-                .getAsJsonObject("client");
-            addArtifactDownload("net.minecraft:client:1.7.10", elClientDownload, tasks);
+            final JsonObject elDownloadsObj = versionRoot.getAsJsonObject()
+                .getAsJsonObject("downloads");
+            if (elDownloadsObj != null && elDownloadsObj.has("client")) {
+                final JsonObject elClientDownload = elDownloadsObj.getAsJsonObject("client");
+                addArtifactDownload("net.minecraft:client:1.7.10", elClientDownload, tasks);
+            }
 
             for (Iterator<DownloadTask> it = tasks.iterator(); it.hasNext();) {
                 final DownloadTask task = it.next();
@@ -190,6 +203,9 @@ public class Downloader {
                 LetsEncryptAdder.addLetsEncryptCertificates();
             }
 
+            final List<DownloadTask> pendingTasks = new ArrayList<>(tasks);
+            tasks.clear();
+
             final ExecutorService executor = Executors.newFixedThreadPool(4, r -> {
                 final Thread t = new Thread(r);
                 t.setName("Lwjgl3ify downloader");
@@ -197,26 +213,33 @@ public class Downloader {
                 return t;
             });
             try {
-                remainingTasks.addAndGet(tasks.size());
-                for (final DownloadTask task : tasks) {
+                remainingTasks.addAndGet(pendingTasks.size());
+                for (final DownloadTask task : pendingTasks) {
                     executor.submit(() -> {
-                        final String name = task.targetLocation()
-                            .getFileName()
+                        final Path fileNamePath = task.targetLocation()
+                            .getFileName();
+                        final String name = fileNamePath != null ? fileNamePath.toString() : task.targetLocation()
                             .toString();
                         busyDownloads.add(name);
                         try {
                             task.download();
                         } catch (Throwable e) {
                             taskExceptions.add(e);
+                        } finally {
+                            busyDownloads.remove(name);
+                            remainingTasks.decrementAndGet();
                         }
-                        busyDownloads.remove(name);
-                        remainingTasks.decrementAndGet();
                     });
                 }
-                tasks.clear();
                 executor.shutdown();
-                if (!executor.awaitTermination(1, TimeUnit.DAYS)) {
-                    throw new IllegalStateException("executor won't terminate");
+                try {
+                    if (!executor.awaitTermination(1, TimeUnit.DAYS)) {
+                        throw new IllegalStateException("executor won't terminate");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread()
+                        .interrupt();
+                    throw Throwables.propagate(e);
                 }
                 if (!taskExceptions.isEmpty()) {
                     Relauncher.logger.error("Exceptions happened during download task execution:");
@@ -250,11 +273,17 @@ public class Downloader {
         }
         final String elUrl = elArtifact.getAsJsonPrimitive("url")
             .getAsString();
-        final String elSha1 = elArtifact.getAsJsonPrimitive("sha1")
-            .getAsString();
         final URL url = new URL(elUrl);
         final Path path = mavenCachePath.resolve(elPath);
-        final byte[] sha1 = Hex.decodeHex(elSha1.toCharArray());
+        byte[] sha1 = null;
+        if (elArtifact.has("sha1") && elArtifact.get("sha1")
+            .isJsonPrimitive()) {
+            final String elSha1 = elArtifact.getAsJsonPrimitive("sha1")
+                .getAsString();
+            if (elSha1 != null && !elSha1.isEmpty()) {
+                sha1 = Hex.decodeHex(elSha1.toCharArray());
+            }
+        }
         jarPaths.add(path);
         final DownloadTask task = new DownloadTask(url, sha1, path);
         tasks.add(task);
@@ -306,7 +335,14 @@ public class Downloader {
         final String mPath;
 
         public GavCoords(final String elGav) {
+            if (elGav == null || elGav.trim()
+                .isEmpty()) {
+                throw new IllegalArgumentException("Empty Maven coordinate");
+            }
             gav = elGav.split(":");
+            if (gav.length < 2) {
+                throw new IllegalArgumentException("Invalid Maven coordinate (expected group:artifact:version): " + elGav);
+            }
             mGroup = (gav.length > 2) ? gav[0] : "";
             mArtifact = (gav.length > 2) ? gav[1] : gav[0];
             mVersion = (gav.length > 2) ? gav[2] : gav[1];
@@ -355,10 +391,10 @@ public class Downloader {
             final Path targetDir = targetLocation.getParent();
             final Path tempLocation = targetDir.resolve(
                 targetLocation.getFileName()
-                    .toString() + ".tmp");
+                    .toString() + "." + Thread.currentThread()
+                        .getId() + ".tmp");
 
             Files.createDirectories(targetDir);
-            Files.deleteIfExists(targetLocation);
             Files.deleteIfExists(tempLocation);
 
             byte[] data = null;
@@ -367,44 +403,78 @@ public class Downloader {
                 HttpURLConnection conn = null;
                 try {
                     conn = (HttpURLConnection) sourceUrl.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(60000);
+                    conn.setInstanceFollowRedirects(true);
                     conn.setRequestProperty("http.agent", "curl/8.18.0");
                     conn.setRequestProperty("User-Agent", "curl/8.18.0");
                     conn.setRequestMethod("GET");
                     conn.setRequestProperty("Accept", "*/*");
                     conn.connect();
-                    data = IOUtils.toByteArray(conn);
+                    final int status = conn.getResponseCode();
+                    if (status < 200 || status >= 300) {
+                        throw new IOException("Unexpected HTTP status " + status + " " + conn.getResponseMessage());
+                    }
+                    try (InputStream in = conn.getInputStream()) {
+                        data = IOUtils.toByteArray(in);
+                    }
                     if (checksum != null) {
                         final byte[] dataSum = DigestUtils.sha1(data);
                         if (!Arrays.equals(dataSum, checksum)) {
                             throw new RuntimeException("Checksum mismatch for " + targetLocation);
                         }
                     }
+                    break;
                 } catch (Exception e) {
                     if (conn != null) {
                         String httpErr = "<could not read error response>";
                         try (InputStream errorStream = conn.getErrorStream()) {
-                            IOUtils.toString(errorStream, StandardCharsets.UTF_8);
+                            if (errorStream != null) {
+                                httpErr = IOUtils.toString(errorStream, StandardCharsets.UTF_8);
+                            }
                         } catch (Exception e2) {
                             e.addSuppressed(e2);
                         } finally {
-                            System.err.printf(
-                                "Received HTTP error code when reading %s: %d: %s \n%s\n",
-                                sourceUrl,
-                                conn.getResponseCode(),
-                                conn.getResponseMessage(),
-                                httpErr);
+                            try {
+                                System.err.printf(
+                                    "Received HTTP error code when reading %s: %d: %s \n%s\n",
+                                    sourceUrl,
+                                    conn.getResponseCode(),
+                                    conn.getResponseMessage(),
+                                    httpErr);
+                            } catch (IOException ignored) {}
                         }
                     }
                     if (retries != 4) {
                         continue;
                     } else {
-                        throw e;
+                        if (e instanceof IOException) {
+                            throw (IOException) e;
+                        }
+                        if (e instanceof RuntimeException) {
+                            throw (RuntimeException) e;
+                        }
+                        throw new IOException(e);
+                    }
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
                     }
                 }
             }
             Objects.requireNonNull(data);
-            Files.write(tempLocation, data);
-            Files.move(tempLocation, targetLocation);
+            try {
+                Files.write(tempLocation, data);
+                try {
+                    Files.move(tempLocation, targetLocation, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tempLocation, targetLocation, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                try {
+                    Files.deleteIfExists(tempLocation);
+                } catch (IOException ignored) {}
+            }
         }
 
         @Override

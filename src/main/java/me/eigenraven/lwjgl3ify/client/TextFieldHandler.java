@@ -45,7 +45,9 @@ public final class TextFieldHandler {
             if (Config.DEBUG_PRINT_KEY_EVENTS) {
                 Lwjgl3ify.LOG.info("[DEBUG] Beginning text input");
             }
-            MainThreadExec.runOnMainThread(() -> { SDL_StartTextInput(Display.getWindow()); });
+            if (Display.isCreated() && Display.getWindow() != 0L) {
+                MainThreadExec.runOnMainThread(() -> { SDL_StartTextInput(Display.getWindow()); });
+            }
             textInputAreaSent = false;
         }
     }
@@ -58,8 +60,12 @@ public final class TextFieldHandler {
             if (Config.DEBUG_PRINT_KEY_EVENTS) {
                 Lwjgl3ify.LOG.info("[DEBUG] Stopping text input");
             }
-            MainThreadExec.runOnMainThread(() -> { SDL_StopTextInput(Display.getWindow()); });
-            textBuffer.setLength(0);
+            if (Display.isCreated() && Display.getWindow() != 0L) {
+                MainThreadExec.runOnMainThread(() -> { SDL_StopTextInput(Display.getWindow()); });
+            }
+            synchronized (textBuffer) {
+                textBuffer.setLength(0);
+            }
         }
         if (textField != null && textField == focusedTextInput.get()) {
             focusedTextInput = NULL_TEXT_FIELD;
@@ -71,22 +77,37 @@ public final class TextFieldHandler {
             if (Config.DEBUG_PRINT_KEY_EVENTS) {
                 Lwjgl3ify.LOG.info("[DEBUG] Stopping text input (reset)");
             }
-            MainThreadExec.runOnMainThread(() -> { SDL_StopTextInput(Display.getWindow()); });
+            if (Display.isCreated() && Display.getWindow() != 0L) {
+                MainThreadExec.runOnMainThread(() -> { SDL_StopTextInput(Display.getWindow()); });
+            }
             textInputDepth = 0;
         }
         focusedTextInput = NULL_TEXT_FIELD;
+        textInputAreaSet = false;
+        textInputAreaSent = false;
+        synchronized (textBuffer) {
+            textBuffer.setLength(0);
+        }
+    }
+
+    public static synchronized String consumeTextBuffer() {
+        if (textBuffer.length() == 0) {
+            return "";
+        }
+        String result = textBuffer.toString();
         textBuffer.setLength(0);
+        return result;
     }
 
     public static void setFocusedTextField(GuiTextField textField) {
         if (focusedTextInput.get() != textField) {
-            focusedTextInput = new WeakReference<>(textField);
+            focusedTextInput = textField != null ? new WeakReference<>(textField) : NULL_TEXT_FIELD;
             textInputAreaSent = false;
         }
     }
 
     public static void updateTextInputArea() {
-        if (textInputDepth <= 0) {
+        if (textInputDepth <= 0 || !Display.isCreated() || Display.getWindow() == 0L) {
             return;
         }
         final GuiTextField textField = focusedTextInput.get();
@@ -108,7 +129,8 @@ public final class TextFieldHandler {
         final boolean background = textField.getEnableBackgroundDrawing();
         final int textX = background ? textField.xPosition + 4 : textField.xPosition;
         final int textY = background ? textField.yPosition + (textField.height - 8) / 2 : textField.yPosition;
-        final float windowScale = scale / Display.getPixelScaleFactor();
+        final float pixelScale = Display.getPixelScaleFactor();
+        final float windowScale = scale / (pixelScale > 0.0f ? pixelScale : 1.0f);
         final int x = Math.round(textX * windowScale);
         final int y = Math.round((textY - 1) * windowScale);
         final int w = Math.round(textField.getWidth() * windowScale);
@@ -146,20 +168,29 @@ public final class TextFieldHandler {
 
     public static void onTextInput(InputEvents.TextEvent event) {
         final GuiTextField textField = focusedTextInput.get();
-        if (textInputDepth <= 0 || textField == null) {
+        if (textInputDepth <= 0 || textField == null || event == null || event.text == null || event.text.isEmpty()) {
             return;
         }
-        if (event.text.chars()
+        if (event.text.codePoints()
             .allMatch(chr -> ChatAllowedCharacters.isAllowedCharacter((char) chr))) {
-            textBuffer.append(event.text);
+            synchronized (textBuffer) {
+                textBuffer.append(event.text);
+            }
         }
     }
 
     public static String getClipboardText() {
-        return MainThreadExec.runOnMainThread(SDLClipboard::SDL_GetClipboardText);
+        if (!Display.isCreated() || Display.getWindow() == 0L) {
+            return "";
+        }
+        String text = MainThreadExec.runOnMainThread(SDLClipboard::SDL_GetClipboardText);
+        return text != null ? text : "";
     }
 
     public static void setClipboardText(final String newText) {
+        if (!Display.isCreated() || Display.getWindow() == 0L) {
+            return;
+        }
         if (newText == null || newText.isEmpty()) {
             MainThreadExec.runOnMainThread(SDLClipboard::SDL_ClearClipboardData);
             return;

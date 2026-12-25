@@ -11,7 +11,7 @@ import me.eigenraven.lwjgl3ify.rfb.EarlyConfig;
 
 public class Config {
 
-    private static boolean configLoaded = false;
+    private static volatile boolean configLoaded = false;
 
     public static boolean MIXIN_STBI_TEXTURE_LOADING = true;
     public static boolean MIXIN_STBI_TEXTURE_STITCHING = true;
@@ -65,11 +65,10 @@ public class Config {
 
     public static Configuration config = null;
 
-    public static void loadConfig() {
+    public static synchronized void loadConfig() {
         if (configLoaded) {
             return;
         }
-        configLoaded = true;
         final File configDir = new File(Launch.minecraftHome, "config");
         if (!configDir.isDirectory()) {
             configDir.mkdirs();
@@ -82,9 +81,25 @@ public class Config {
         if (config.hasChanged()) {
             config.save();
         }
+        configLoaded = true;
     }
 
-    public static void reloadConfigObject() {
+    private static String sanitizeAppId(String rawAppId) {
+        if (rawAppId == null) {
+            return "com.gtnewhorizons.Lwjgl3ifyMinecraft";
+        }
+        final String cleaned = rawAppId.trim()
+            .replaceAll("[^A-Za-z0-9._-]", "");
+        if (cleaned.isEmpty() || cleaned.contains("..") || cleaned.startsWith(".") || cleaned.startsWith("-")) {
+            return "com.gtnewhorizons.Lwjgl3ifyMinecraft";
+        }
+        return cleaned;
+    }
+
+    public static synchronized void reloadConfigObject() {
+        if (config == null) {
+            return;
+        }
         MIXIN_STBI_TEXTURE_LOADING = config.getBoolean(
             "stbiTextureLoading",
             CATEGORY_MIXIN,
@@ -153,11 +168,12 @@ public class Config {
             CATEGORY_WINDOW,
             WINDOW_LOADING_PROGRESS,
             "Show game loading progress in the task bar on supported systems");
-        APP_ID = config.getString(
-            "appId",
-            CATEGORY_WINDOW,
-            APP_ID,
-            "Changes the application ID used for categorizing windows in window managers, saving per-app settings etc.");
+        APP_ID = sanitizeAppId(
+            config.getString(
+                "appId",
+                CATEGORY_WINDOW,
+                APP_ID,
+                "Changes the application ID used for categorizing windows in window managers, saving per-app settings etc."));
         WINDOW_HIDPI_RENDERING = config.getBoolean(
             "hidpiRendering",
             CATEGORY_WINDOW,
@@ -241,7 +257,10 @@ public class Config {
     }
 
     public static void addExtensibleEnum(String className) {
-        EarlyConfig.EXTENSIBLE_ENUMS.add(className);
+        if (className == null || className.trim().isEmpty()) {
+            return;
+        }
+        EarlyConfig.EXTENSIBLE_ENUMS.add(className.trim());
     }
 
     public static boolean isConfigLoaded() {

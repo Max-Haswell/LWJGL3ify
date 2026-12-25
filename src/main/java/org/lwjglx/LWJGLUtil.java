@@ -349,16 +349,19 @@ public class LWJGLUtil {
 
             // Add all possible paths from java.library.path
             String java_library_path = getPrivilegedProperty("java.library.path");
-
-            StringTokenizer st = new StringTokenizer(java_library_path, File.pathSeparator);
-            while (st.hasMoreTokens()) {
-                String path = st.nextToken();
-                possible_paths.add(path + File.separator + platform_lib_name);
+            if (java_library_path != null && !java_library_path.isEmpty()) {
+                StringTokenizer st = new StringTokenizer(java_library_path, File.pathSeparator);
+                while (st.hasMoreTokens()) {
+                    String path = st.nextToken();
+                    possible_paths.add(path + File.separator + platform_lib_name);
+                }
             }
 
             // add current path
             String current_dir = getPrivilegedProperty("user.dir");
-            possible_paths.add(current_dir + File.separator + platform_lib_name);
+            if (current_dir != null && !current_dir.isEmpty()) {
+                possible_paths.add(current_dir + File.separator + platform_lib_name);
+            }
 
             // add pure library (no path, let OS search)
             possible_paths.add(platform_lib_name);
@@ -382,6 +385,9 @@ public class LWJGLUtil {
      * @return Absolute path to library if found, otherwise null
      */
     private static String getPathFromClassLoader(final String libname, final ClassLoader classloader) {
+        if (classloader == null) {
+            return null;
+        }
         try {
             log("getPathFromClassLoader: searching for: " + libname);
             Class<?> c = classloader.getClass();
@@ -396,6 +402,9 @@ public class LWJGLUtil {
                     });
                 } catch (PrivilegedActionException e) {
                     log("Failed to locate findLibrary method: " + e.getCause());
+                    c = c.getSuperclass();
+                } catch (RuntimeException e) {
+                    log("Inaccessible findLibrary method on " + clazz.getName() + ": " + e);
                     c = c.getSuperclass();
                 }
             }
@@ -453,6 +462,9 @@ public class LWJGLUtil {
      */
     public static boolean isMacOSXEqualsOrBetterThan(int major_required, int minor_required) {
         String os_version = getPrivilegedProperty("os.version");
+        if (os_version == null || os_version.isEmpty()) {
+            return false;
+        }
         StringTokenizer version_tokenizer = new StringTokenizer(os_version, ".");
         int major;
         int minor;

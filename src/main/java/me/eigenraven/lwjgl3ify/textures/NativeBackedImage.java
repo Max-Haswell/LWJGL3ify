@@ -5,6 +5,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 
@@ -40,22 +41,58 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         return height;
     }
 
+    private static int rgbaNativeToArgb(int nativeRgba) {
+        // SPNG_FMT_RGBA8 stores bytes [R, G, B, A] sequentially in memory.
+        if (ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN) {
+            return ((nativeRgba & 0x000000FF) << 24) | ((nativeRgba & 0xFF000000) >>> 8)
+                | ((nativeRgba & 0x00FF0000) >>> 8)
+                | ((nativeRgba & 0x0000FF00) >>> 8);
+        }
+        // Little-endian: memGetInt reads [R, G, B, A] as (A << 24) | (B << 16) | (G << 8) | R
+        int a = (nativeRgba >>> 24) & 0xFF;
+        int b = (nativeRgba >>> 16) & 0xFF;
+        int g = (nativeRgba >>> 8) & 0xFF;
+        int r = nativeRgba & 0xFF;
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int argbToRgbaNative(int argb) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = (argb >>> 16) & 0xFF;
+        int g = (argb >>> 8) & 0xFF;
+        int b = argb & 0xFF;
+        if (ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN) {
+            return (r << 24) | (g << 16) | (b << 8) | a;
+        }
+        // Little-endian: write [R, G, B, A] in memory as (A << 24) | (B << 16) | (G << 8) | R
+        return (a << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    private void checkOpen() {
+        if (this.pointer == 0L) {
+            throw new IllegalStateException("NativeBackedImage has already been closed");
+        }
+    }
+
     @Override
     public int[] getRGB(int startX, int startY, int w, int h, int[] rgbArray, int offset, int scansize) {
+        if (rgbArray == null) {
+            rgbArray = new int[offset + h * scansize];
+        }
+        if (w <= 0 || h <= 0) {
+            return rgbArray;
+        }
+        checkOpen();
+        checkBounds(startX, startY);
+        checkBounds(startX + w - 1, startY + h - 1);
 
-        // Inverse itr for cache coherency
-        for (int z = startY; z < h; z++) {
-            for (int x = startX; x < w; x++) {
-                int color = MemoryUtil.memGetInt(this.pointer + ((x + z * width) * 4));
-                // ABGR -> ARGB
-                int a = (color >> 24) & 0xFF;
-                int b = (color >> 16) & 0xFF;
-                int g = (color >> 8) & 0xFF;
-                int r = (color >> 0) & 0xFF;
-
-                int finalColor = (a << 24) | (r << 16) | (g << 8) | b;
-
-                rgbArray[x + (z * width)] = finalColor;
+        for (int dy = 0; dy < h; dy++) {
+            int y = startY + dy;
+            int outRow = offset + dy * scansize;
+            for (int dx = 0; dx < w; dx++) {
+                int x = startX + dx;
+                int color = MemoryUtil.memGetInt(this.pointer + (((long) x + (long) y * width) * 4L));
+                rgbArray[outRow + dx] = rgbaNativeToArgb(color);
             }
         }
 
@@ -64,16 +101,18 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
 
     @Override
     public int getRGB(int x, int z) {
+        checkOpen();
         checkBounds(x, z);
 
-        return MemoryUtil.memGetInt(this.pointer + ((x + z * width) * 4));
+        return rgbaNativeToArgb(MemoryUtil.memGetInt(this.pointer + (((long) x + (long) z * width) * 4L)));
     }
 
     @Override
     public void setRGB(int x, int z, int rgb) {
+        checkOpen();
         checkBounds(x, z);
 
-        MemoryUtil.memPutInt(this.pointer + ((x + z * width) * 4), rgb);
+        MemoryUtil.memPutInt(this.pointer + (((long) x + (long) z * width) * 4L), argbToRgbaNative(rgb));
     }
 
     @Override
@@ -82,11 +121,11 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
     }
 
     @Override
-    public void close() throws Exception {
-        if (this.pointer != 0) {
+    public void close() {
+        if (this.pointer != 0L) {
             MemoryUtil.nmemFree(this.pointer);
 
-            this.pointer = 0;
+            this.pointer = 0L;
         }
     }
 
@@ -120,73 +159,103 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
                 spng_ihdr ihdr = spng_ihdr.calloc(memoryStack);
 
                 long ctx = SPNG.spng_ctx_new(0);
-                final long imageBuffer;
+                if (ctx == 0L) {
+                    throw new IOException("Failed to allocate libspng context");
+                }
+                long imageBuffer = 0L;
+                boolean success = false;
                 try {
                     spngCheck(SPNG.spng_set_image_limits(ctx, 2_097_152, 2_097_152));
                     // 1 GB PNG file ought to be enough for anyone
                     spngCheck(SPNG.spng_set_chunk_limits(ctx, 1 << 30, 1 << 30));
                     spngCheck(SPNG.spng_set_png_buffer(ctx, imgBuf));
                     spngCheck(SPNG.spng_decoded_image_size(ctx, SPNG.SPNG_FMT_RGBA8, outSize));
-                    if (outSize.get(0) > MAX_IMAGE_DIM * MAX_IMAGE_DIM) {
+                    final long outSizeLong = outSize.get(0);
+                    if (outSizeLong <= 0L || outSizeLong > (long) MAX_IMAGE_DIM * (long) MAX_IMAGE_DIM) {
                         throw new IOException(
                             String.format(
-                                "Could not load image: output buffer size %d larger than max supported %d x %d",
-                                outSize.get(0),
+                                "Could not load image: output buffer size %d invalid or larger than max supported %d x %d",
+                                outSizeLong,
                                 MAX_IMAGE_DIM,
                                 MAX_IMAGE_DIM));
                     }
-                    final int outSizeI = Math.toIntExact(outSize.get(0));
+                    final int outSizeI = Math.toIntExact(outSizeLong);
                     spngCheck(SPNG.spng_get_ihdr(ctx, ihdr));
+                    if (ihdr.width() <= 0 || ihdr.height() <= 0) {
+                        throw new IOException("Invalid PNG dimensions: " + ihdr.width() + "x" + ihdr.height());
+                    }
 
                     imageBuffer = MemoryUtil.nmemAlloc(outSizeI);
+                    if (imageBuffer == 0L) {
+                        throw new IOException("Failed to allocate " + outSizeI + " bytes for decoded PNG");
+                    }
                     final int decodeEc = SPNG.nspng_decode_image(
                         ctx,
                         imageBuffer,
                         outSizeI,
                         SPNG.SPNG_FMT_RGBA8,
                         SPNG.SPNG_DECODE_TRNS | SPNG.SPNG_DECODE_GAMMA);
-                    if (decodeEc != 0) {
-                        MemoryUtil.nmemFree(imageBuffer);
-                        spngCheck(decodeEc);
-                    }
+                    spngCheck(decodeEc);
+                    NativeBackedImage img = new NativeBackedImage(ihdr.width(), ihdr.height(), imageBuffer);
+                    success = true;
+                    return img;
                 } finally {
                     SPNG.spng_ctx_free(ctx);
+                    if (!success && imageBuffer != 0L) {
+                        MemoryUtil.nmemFree(imageBuffer);
+                    }
                 }
-
-                return new NativeBackedImage(ihdr.width(), ihdr.height(), imageBuffer);
             }
 
         } finally {
             // free
-            MemoryUtil.memFree(imgBuf);
+            if (imgBuf != null) {
+                MemoryUtil.memFree(imgBuf);
+            }
             IOUtils.closeQuietly(stream);
         }
     }
 
     private static ByteBuffer readResource(InputStream inputStream) throws IOException {
-        ByteBuffer byteBuffer;
-        if (inputStream instanceof FileInputStream) {
-            FileChannel fileChannel = ((FileInputStream) inputStream).getChannel();
-            byteBuffer = MemoryUtil.memAlloc((int) fileChannel.size() + 1);
+        ByteBuffer byteBuffer = null;
+        try {
+            if (inputStream instanceof FileInputStream) {
+                FileChannel fileChannel = ((FileInputStream) inputStream).getChannel();
+                long fileSize = fileChannel.size();
+                if (fileSize < 0L || fileSize > Integer.MAX_VALUE - 8L) {
+                    throw new IOException("PNG file size out of bounds: " + fileSize);
+                }
+                int allocSize = Math.max(4096, (int) fileSize + 1);
+                byteBuffer = MemoryUtil.memAlloc(allocSize);
 
-            while (fileChannel.read(byteBuffer) != -1) {}
-        } else {
-            int sizeGuess = 4096;
-            try {
-                sizeGuess = Math.max(4096, inputStream.available());
-            } catch (IOException ignored) {}
+                while (fileChannel.read(byteBuffer) != -1) {
+                    if (byteBuffer.remaining() == 0) {
+                        byteBuffer = MemoryUtil.memRealloc(byteBuffer, byteBuffer.capacity() * 2);
+                    }
+                }
+            } else {
+                int sizeGuess = 4096;
+                try {
+                    sizeGuess = Math.max(4096, inputStream.available());
+                } catch (IOException ignored) {}
 
-            byteBuffer = MemoryUtil.memAlloc(sizeGuess * 2);
-            ReadableByteChannel readableByteChannel = new FastByteChannel(inputStream);
+                byteBuffer = MemoryUtil.memAlloc(sizeGuess * 2);
+                ReadableByteChannel readableByteChannel = new FastByteChannel(inputStream);
 
-            while (readableByteChannel.read(byteBuffer) != -1) {
-                // If we've filled the buffer, make it twice as large and re-parse
-                if (byteBuffer.remaining() == 0) {
-                    byteBuffer = MemoryUtil.memRealloc(byteBuffer, byteBuffer.capacity() * 2);
+                while (readableByteChannel.read(byteBuffer) != -1) {
+                    // If we've filled the buffer, make it twice as large and re-parse
+                    if (byteBuffer.remaining() == 0) {
+                        byteBuffer = MemoryUtil.memRealloc(byteBuffer, byteBuffer.capacity() * 2);
+                    }
                 }
             }
-        }
 
-        return byteBuffer;
+            return byteBuffer;
+        } catch (Throwable t) {
+            if (byteBuffer != null) {
+                MemoryUtil.memFree(byteBuffer);
+            }
+            throw t;
+        }
     }
 }

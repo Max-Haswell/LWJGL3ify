@@ -35,13 +35,17 @@ public class ServerMain {
             allArgs[1] = "cpw.mods.fml.common.launcher.FMLServerTweaker";
             System.arraycopy(args, 0, allArgs, 2, args.length);
             main.invoke(null, (Object) allArgs);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Throwable cause = e;
-            if (e instanceof InvocationTargetException) {
+            if (e instanceof InvocationTargetException && e.getCause() != null) {
                 cause = e.getCause();
             }
-            System.err.print("A problem occurred running the Server launcher.");
-            e.printStackTrace(System.err);
+            System.err.println("A problem occurred running the Server launcher.");
+            cause.printStackTrace(System.err);
+            if (cause instanceof UnsupportedOperationException && String.valueOf(cause.getMessage()).contains("SecurityManager")) {
+                System.err.println(
+                    "Hint: On Java 24+ (including Java 27), launch the server with `@java9args.txt` (includes `--enable-final-field-mutation=ALL-UNNAMED` and `--sun-misc-unsafe-memory-access=allow`).");
+            }
             System.exit(1);
         }
     }

@@ -31,6 +31,8 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+import org.lwjgl.system.MemoryUtil;
+
 import sun.misc.Unsafe;
 
 /**
@@ -50,6 +52,11 @@ final class MappedObjectUnsafe {
     static ByteBuffer newBuffer(long address, int capacity) {
         if (address <= 0L || capacity < 0) throw new IllegalStateException("you almost crashed the jvm");
 
+        if (INSTANCE == null || BUFFER_ADDRESS_OFFSET < 0L || BUFFER_CAPACITY_OFFSET < 0L) {
+            return MemoryUtil.memByteBuffer(address, capacity)
+                .order(ByteOrder.nativeOrder());
+        }
+
         ByteBuffer buffer = global.duplicate()
             .order(ByteOrder.nativeOrder());
         INSTANCE.putLong(buffer, BUFFER_ADDRESS_OFFSET, address);
@@ -60,6 +67,9 @@ final class MappedObjectUnsafe {
     }
 
     private static long getObjectFieldOffset(Class<?> type, String fieldName) {
+        if (INSTANCE == null) {
+            return -1L;
+        }
         while (type != null) {
             try {
                 return INSTANCE.objectFieldOffset(type.getDeclaredField(fieldName));
@@ -68,7 +78,7 @@ final class MappedObjectUnsafe {
             }
         }
 
-        throw new UnsupportedOperationException();
+        return -1L;
     }
 
     private static Unsafe getUnsafeInstance() {
@@ -88,16 +98,16 @@ final class MappedObjectUnsafe {
             final int modifiers = field.getModifiers();
             if (!(Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers))) continue;
 
-            field.setAccessible(true);
             try {
+                field.setAccessible(true);
                 return (Unsafe) field.get(null);
-            } catch (IllegalAccessException e) {
+            } catch (Throwable e) {
                 // ignore
             }
             break;
         }
 
-        throw new UnsupportedOperationException();
+        return null;
     }
 
 }

@@ -6,7 +6,7 @@ import me.eigenraven.lwjgl3ify.client.ClientProxy;
 public final class ProgressBar {
 
     public static void onProgressUpdate() {
-        if (FMLLaunchHandler.side()
+        if (FMLLaunchHandler.side() != null && FMLLaunchHandler.side()
             .isClient()) {
             ClientAccess.onProgressUpdate();
         }

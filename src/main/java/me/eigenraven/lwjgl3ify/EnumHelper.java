@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import net.minecraft.block.BlockPressurePlate.Sensitivity;
@@ -108,7 +109,8 @@ public class EnumHelper {
         try {
             setFieldHandle.invokeExact(field, target, value);
         } catch (Throwable e) {
-            Throwables.propagate(e);
+            Throwables.throwIfUnchecked(e);
+            throw new RuntimeException(e);
         }
     }
 
@@ -140,17 +142,29 @@ public class EnumHelper {
             throw new RuntimeException(
                 "Enum " + enumType.getName() + " was not made extensible, add it to lwjgl3ify configs.");
         }
+        if (enumName == null || enumName.isEmpty()) {
+            throw new IllegalArgumentException("Enum name must not be null or empty");
+        }
 
         synchronized (enumConstants) {
-            Map<String, Enum<?>> enumMap = enumConstants.computeIfAbsent(enumType, k -> new HashMap<>());
-            if (enumMap.containsKey(enumName.toUpperCase())) {
+            Map<String, Enum<?>> enumMap = enumConstants.computeIfAbsent(enumType, k -> {
+                final Map<String, Enum<?>> initial = new HashMap<>();
+                final T[] existing = enumType.getEnumConstants();
+                if (existing != null) {
+                    for (T constant : existing) {
+                        initial.put(constant.name().toUpperCase(Locale.ROOT), constant);
+                    }
+                }
+                return initial;
+            });
+            if (enumMap.containsKey(enumName.toUpperCase(Locale.ROOT))) {
                 // Inside the addEnum method
                 int suffix = 1;
                 String newName;
                 do {
                     newName = enumName + "$" + suffix;
                     suffix++;
-                } while (enumMap.containsKey(newName.toUpperCase()));
+                } while (enumMap.containsKey(newName.toUpperCase(Locale.ROOT)));
 
                 // Log Enum Name Change
                 FMLLog.info(String.format("Duplicate Enum found for %s mapping to %s", enumName, newName));
@@ -164,7 +178,7 @@ public class EnumHelper {
                 T newValue = (T) creatorHandle.invoke(null, paramValues);
 
                 // Add Enum Name / Class to Map
-                enumMap.put(enumName.toUpperCase(), newValue);
+                enumMap.put(enumName.toUpperCase(Locale.ROOT), newValue);
                 return newValue;
             } catch (Exception e) {
                 throw new RuntimeException("Failed to add enum constant: " + enumName, e);

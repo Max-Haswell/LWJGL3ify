@@ -49,47 +49,66 @@ public class GraphicalConsole {
             this.guiLog = guiLog;
         }
 
-        @Override
-        public void run() {
-            while (true) {
-                try {
-                    final String line = reader.readLine();
-                    if (line == null) {
-                        // EOF
+        private void scheduleDrain() {
+            invokeOnSwingThread(false, () -> {
+                while (!consoleBuffer.isEmpty()) {
+                    final String bufferedLine = consoleBuffer.poll();
+                    if (bufferedLine == null) {
                         break;
                     }
-                    invokeOnSwingThread(false, () -> {
-                        while (!consoleBuffer.isEmpty()) {
-                            final String bufferedLine = consoleBuffer.remove();
-                            try {
+                    try {
+                        guiLog.getDocument()
+                            .insertString(
                                 guiLog.getDocument()
-                                    .insertString(
-                                        guiLog.getDocument()
-                                            .getLength(),
-                                        bufferedLine + LINE_SEPARATOR,
-                                        null);
-                            } catch (BadLocationException e) {
-                                // ignored
-                            }
-                        }
-                    });
-                    final long currLogSize = logSize.addAndGet(line.length() + 1);
-                    if (currLogSize > MAX_LOG_SIZE) {
-                        final boolean prevExceeded = logSizeExceededMax.getAndSet(true);
-                        if (!prevExceeded) {
-                            consoleBuffer.add("Max console size exceeded, > " + MAX_LOG_SIZE + " bytes!");
-                        }
-                        return;
+                                    .getLength(),
+                                bufferedLine + LINE_SEPARATOR,
+                                null);
+                        guiLog.setCaretPosition(
+                            guiLog.getDocument()
+                                .getLength());
+                    } catch (BadLocationException e) {
+                        // ignored
                     }
-                    consoleBuffer.add(line);
-                } catch (IOException e) {
-                    break;
                 }
-            }
+            });
+        }
+
+        @Override
+        public void run() {
             try {
-                reader.close();
-            } catch (IOException e) {
-                // ignored
+                while (true) {
+                    try {
+                        final String line = reader.readLine();
+                        if (line == null) {
+                            // EOF
+                            break;
+                        }
+                        if (logSizeExceededMax.get()) {
+                            // Keep draining pipe so child process never blocks on full stdout/stderr pipe buffer
+                            continue;
+                        }
+                        final long currLogSize = logSize.addAndGet(line.length() + 1);
+                        if (currLogSize > MAX_LOG_SIZE) {
+                            final boolean prevExceeded = logSizeExceededMax.getAndSet(true);
+                            if (!prevExceeded) {
+                                consoleBuffer.add("Max console size exceeded, > " + MAX_LOG_SIZE + " bytes!");
+                                scheduleDrain();
+                            }
+                            continue;
+                        }
+                        consoleBuffer.add(line);
+                        scheduleDrain();
+                    } catch (IOException e) {
+                        break;
+                    }
+                }
+                scheduleDrain();
+            } finally {
+                try {
+                    reader.close();
+                } catch (IOException e) {
+                    // ignored
+                }
             }
         }
     }
@@ -174,7 +193,10 @@ public class GraphicalConsole {
                         }
                     });
 
-                } catch (InterruptedException | ExecutionException e) {
+                } catch (InterruptedException e) {
+                    Thread.currentThread()
+                        .interrupt();
+                } catch (ExecutionException e) {
                     // ignored
                 }
             }, "death awaiter");

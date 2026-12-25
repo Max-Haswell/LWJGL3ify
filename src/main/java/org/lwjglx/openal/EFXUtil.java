@@ -35,7 +35,11 @@ public final class EFXUtil {
      * @throws org.lwjglx.openal.OpenALException If OpenAL has not been created yet.
      */
     public static boolean isEfxSupported() {
-        return ALC.getCapabilities().ALC_EXT_EFX;
+        if (!AL.isCreated()) {
+            return false;
+        }
+        final org.lwjgl.openal.ALCCapabilities caps = ALC.getCapabilities();
+        return caps != null && caps.ALC_EXT_EFX;
     }
 
     /**
@@ -123,7 +127,6 @@ public final class EFXUtil {
 
         boolean supported = false;
         if (isEfxSupported()) {
-
             // Try to create object in order to check AL's response.
             alGetError();
             int genError;
@@ -135,51 +138,50 @@ public final class EFXUtil {
                     default -> throw new IllegalArgumentException("Invalid objectType: " + objectType);
                 };
                 genError = alGetError();
+
+                if (genError == AL_NO_ERROR && testObject != 0) {
+                    // Successfully created, now try to set type.
+                    alGetError();
+                    int setError;
+                    try {
+                        switch (objectType) { // Set based on object type
+                            case EFFECT -> alEffecti(testObject, AL_EFFECT_TYPE, typeValue);
+                            case FILTER -> alFilteri(testObject, AL_FILTER_TYPE, typeValue);
+                            default -> throw new IllegalArgumentException("Invalid objectType: " + objectType);
+                        }
+                        setError = alGetError();
+                    } catch (OpenALException debugBuildException) {
+                        // Hack because OpenALException hides the original error code (short of parsing
+                        // the error message String which would break when it gets changed).
+                        setError = AL_INVALID_VALUE;
+                    }
+
+                    if (setError == AL_NO_ERROR) {
+                        supported = true;
+                    }
+                } else if (genError == AL_OUT_OF_MEMORY) {
+                    throw new OpenALException(AL10.alGetString(genError));
+                }
             } catch (OpenALException debugBuildException) {
                 // Hack because OpenALException hides the original error code (short of parsing the
                 // error message String which would break if it gets changed).
-                if (debugBuildException.getMessage()
-                    .contains("AL_OUT_OF_MEMORY")) {
-                    genError = AL_OUT_OF_MEMORY;
-                } else {
-                    genError = AL_INVALID_OPERATION;
+                final String msg = debugBuildException.getMessage();
+                if (msg != null && msg.contains("AL_OUT_OF_MEMORY")) {
+                    throw new OpenALException(AL10.alGetString(AL_OUT_OF_MEMORY));
                 }
-            }
-
-            if (genError == AL_NO_ERROR) {
-                // Successfully created, now try to set type.
-                alGetError();
-                int setError;
-                try {
-                    switch (objectType) { // Set based on object type
-                        case EFFECT -> alEffecti(testObject, AL_EFFECT_TYPE, typeValue);
-                        case FILTER -> alFilteri(testObject, AL_FILTER_TYPE, typeValue);
-                        default -> throw new IllegalArgumentException("Invalid objectType: " + objectType);
+            } finally {
+                if (testObject != 0) {
+                    // Always clean up temporary effect/filter to avoid native OpenAL leaks
+                    try {
+                        switch (objectType) {
+                            case EFFECT -> alDeleteEffects(testObject);
+                            case FILTER -> alDeleteFilters(testObject);
+                            default -> {}
+                        }
+                    } catch (OpenALException | IllegalArgumentException ignored) {
+                        // Don't care about cleanup errors.
                     }
-                    setError = alGetError();
-                } catch (OpenALException debugBuildException) {
-                    // Hack because OpenALException hides the original error code (short of parsing
-                    // the error message String which would break when it gets changed).
-                    setError = AL_INVALID_VALUE;
                 }
-
-                if (setError == AL_NO_ERROR) {
-                    supported = true;
-                }
-
-                // Cleanup
-                try {
-                    switch (objectType) { // Set based on object type
-                        case EFFECT -> alDeleteEffects(testObject);
-                        case FILTER -> alDeleteFilters(testObject);
-                        default -> throw new IllegalArgumentException("Invalid objectType: " + objectType);
-                    }
-                } catch (OpenALException debugBuildException) {
-                    // Don't care about cleanup errors.
-                }
-
-            } else if (genError == AL_OUT_OF_MEMORY) {
-                throw new OpenALException(AL10.alGetString(genError));
             }
         }
 

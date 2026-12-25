@@ -1,9 +1,13 @@
-
 name: Release tagged build
 
+# Tag pushes (v*) and branch pushes are handled automatically by release.yml.
+# This workflow remains available for manual tag releases via workflow_dispatch.
 on:
-  push:
-    tags: [ '*' ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v1 or v1.2.3)'
+        required: true
 
 permissions:
   contents: write
@@ -11,112 +15,90 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
-      VERSION: ${{ github.ref_name }}
-      RELEASE_VERSION: ${{ github.ref_name }}
-      SNAPSHOT: ${{ endsWith(github.ref_name, '-snapshot') || contains(github.event.head_commit.message, '[snapshot]') }}
-      PRERELEASE: ${{ endsWith(github.ref_name, '-pre') }}
-      MAVEN_PUBLISHING_URL: ${{ vars.MAVEN_PUBLISHING_URL || 'https://nexus.gtnewhorizons.com/repository/releases/' }}
+      RAW_TAG: ${{ github.event.inputs.tag }}
     steps:
-      - name: Checkout mod repo
+      - name: Normalize release tag and version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW="${RAW_TAG#v}"
+          TAG="v${RAW}"
+          if [[ "$RAW" =~ ^[0-9]+$ ]]; then
+            MOD_VER="${RAW}.0.0"
+          else
+            MOD_VER="${RAW}"
+          fi
+          {
+            echo "tag=${TAG}"
+            echo "version=${MOD_VER}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          fetch-depth: 32
+          fetch-depth: 0
+          fetch-tags: true
           submodules: recursive
 
-      - name: Determine JDK versions
-        id: list-jdk-versions
-        shell: bash
-        run: |
-          (
-            echo 'java-versions<<EOF'
-            echo 8
-            echo 17
-            echo 21
-            if [[ -f gradle/gradle-daemon-jvm.properties ]]; then
-              yq -pprops -oprops '.toolchainVersion' gradle/gradle-daemon-jvm.properties
-            fi
-            echo EOF
-          ) | tee -a "${GITHUB_OUTPUT}"
-
-      - name: Set up JDK versions
+      - name: Set up JDK 27
         uses: actions/setup-java@v5
         with:
-          java-version: ${{ steps.list-jdk-versions.outputs.java-versions }}
+          java-version: '27'
           distribution: 'zulu'
 
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          build-scan-publish: true
-          build-scan-terms-of-use-url: "https://gradle.com/terms-of-service"
-          build-scan-terms-of-use-agree: "yes"
           validate-wrappers: true
 
-      - name: Grant execute permission for gradlew
+      - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Setup the workspace
-        run: ./gradlew --build-cache --info --stacktrace -PmavenPublishUrl='${{ env.MAVEN_PUBLISHING_URL }}' setupDecompWorkspace
-
-      - name: Build the mod
-        run: ./gradlew --build-cache --info --stacktrace -PmavenPublishUrl='${{ env.MAVEN_PUBLISHING_URL }}' build
-
-      # Continue on error in the following steps to make sure releases still get made even if one of the methods fails
-
-      - name: Delete old release if it already exists
-        run: gh release delete --yes "${RELEASE_VERSION}"
-        continue-on-error: true
+      - name: Prepare CI workspace
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+        run: ./gradlew --build-cache --stacktrace setupCIWorkspace
 
-      - name: Release under current tag
+      - name: Build release artifacts on Java 27
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+        run: ./gradlew --build-cache --stacktrace assemble build
+
+      - name: Create git tag if missing
+        env:
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          PRERELEASE_FLAG=""
-          # DreamAssemblerXXL unfortunately breaks if prereleases are tagged as such on GitHub, so we only check for
-          # $SNAPSHOT here.
-          if [[ "$SNAPSHOT" == "true" ]]; then
-            PRERELEASE_FLAG="--prerelease"
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG} (Java 27)"
+            git push origin "refs/tags/${RELEASE_TAG}"
           fi
-          CHANGELOG_OVERRIDE=".changelogs/${RELEASE_VERSION}.md"
-          if [[ -f "$CHANGELOG_OVERRIDE" ]]; then
-            echo "Using changelog override: $CHANGELOG_OVERRIDE"
-            export "CHANGELOG_FILE=$CHANGELOG_OVERRIDE"
-            echo "CHANGELOG_FILE=${CHANGELOG_FILE}" >> $GITHUB_ENV
-          else
-            echo "Generating changelog notes..."
-            export "CHANGELOG_FILE=$(mktemp --suffix=.md)"
-            echo "CHANGELOG_FILE=${CHANGELOG_FILE}" >> $GITHUB_ENV
-            gh api --method POST -H "Accept: application/vnd.github+json" \
-              "/repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-              -f tag_name="${RELEASE_VERSION}" \
-              --jq ".body" > "${CHANGELOG_FILE}"
-          fi
-          cat "${CHANGELOG_FILE}"
-          gh release create "${RELEASE_VERSION}" -F "${CHANGELOG_FILE}" ${PRERELEASE_FLAG} ./build/libs/*.jar ./build/libs/*.json ./build/distributions/*.zip
+
+      - name: Publish GitHub Release
         shell: bash
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish to Maven
-        run: ./gradlew --build-cache --info --stacktrace -PmavenPublishUrl='${{ env.MAVEN_PUBLISHING_URL }}' assemble publish -x test
-        continue-on-error: true
-        env:
-          MAVEN_USER: ${{ secrets.MAVEN_USER }}
-          MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
-        if: ${{ env.MAVEN_USER != '' }}
-
-      - name: Publish to Modrinth
-        run: ./gradlew --build-cache --info --stacktrace -PmavenPublishUrl='${{ env.MAVEN_PUBLISHING_URL }}' assemble publish -x test
-        continue-on-error: true
-        env:
-          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
-        if: ${{ env.SNAPSHOT != 'true' && env.PRERELEASE != 'true' }}
-
-      - name: Publish to Curseforge
-        run: ./gradlew --build-cache --info --stacktrace -PmavenPublishUrl='${{ env.MAVEN_PUBLISHING_URL }}' assemble publish -x test
-        continue-on-error: true
-        env:
-          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
-        if: ${{ env.SNAPSHOT != 'true' && env.PRERELEASE != 'true' }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          CHANGELOG_FILE="$(mktemp --suffix=.md)"
+          if ! gh api --method POST -H "Accept: application/vnd.github+json" \
+            "/repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="${RELEASE_TAG}" \
+            --jq '.body' > "${CHANGELOG_FILE}" 2>/dev/null; then
+            printf 'Release `%s` (Java 27).\n' "${RELEASE_TAG}" > "${CHANGELOG_FILE}"
+          fi
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release delete --yes "${RELEASE_TAG}"
+          fi
+          gh release create "${RELEASE_TAG}" \
+            --title "LWJGL3ify ${RELEASE_TAG} (Java 27)" \
+            --notes-file "${CHANGELOG_FILE}" \
+            ./build/libs/*.jar ./build/libs/*.json ./build/distributions/*.zip

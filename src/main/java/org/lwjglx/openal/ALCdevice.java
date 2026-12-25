@@ -35,7 +35,7 @@ public final class ALCdevice {
     public final long device;
 
     /** Whether this device is valid */
-    private boolean valid;
+    private volatile boolean valid;
 
     /** List of contexts belonging to the device */
     private final HashMap<Long, ALCcontext> contexts = new HashMap<>();
@@ -47,17 +47,23 @@ public final class ALCdevice {
      */
     ALCdevice(long device) {
         this.device = device;
-        this.valid = true;
+        this.valid = device != 0L;
     }
 
-    /*
-     * @see java.lang.Object#equals(java.lang.Object)
-     */
-    public boolean equals(Object device) {
-        if (device instanceof ALCdevice) {
-            return ((ALCdevice) device).device == this.device;
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
         }
-        return super.equals(device);
+        if (other instanceof ALCdevice) {
+            return ((ALCdevice) other).device == this.device;
+        }
+        return false;
+    }
+
+    @Override
+    public int hashCode() {
+        return Long.hashCode(this.device);
     }
 
     /**

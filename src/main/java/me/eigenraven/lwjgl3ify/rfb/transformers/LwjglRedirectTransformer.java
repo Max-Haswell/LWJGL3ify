@@ -30,7 +30,7 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
 
     /** Attribute to set to "true" on a JAR to skip class transforms from this transformer entirely */
     public static final Attributes.Name MANIFEST_SAFE_ATTRIBUTE = new Attributes.Name("Lwjgl3ify-Aware");
-    private boolean transformed = false;
+    private final ThreadLocal<Boolean> transformedFlag = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     final String[] fromPrefixes = new String[] { "org/lwjgl/", "javax/xml/bind/", "java/util/jar/Pack200",
         "jdk/nashorn/", "com/mumfrey/liteloader/launch/ClassPathUtilities", "javax/activity/InvalidActivityException" };
@@ -64,7 +64,7 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
     @Override
     public void onRegistration(@NotNull ExtensibleClassLoader classLoader) {
         if (classLoader instanceof LaunchClassLoader lcl) {
-            lcl.addClassLoaderExclusion("me.eigenraven.lwjgl3ify.pack200.");
+            lcl.addClassLoaderExclusion("me.eigenraven.lwjgl3ify.redirects.");
         }
     }
 
@@ -94,9 +94,9 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
             return false;
         }
 
-        transformed = false;
+        transformedFlag.set(Boolean.FALSE);
 
-        final ClassNode outputNode = new ClassNode();
+        final ClassNode outputNode = new ClassNode(org.objectweb.asm.Opcodes.ASM9);
         final ClassVisitor visitor = new EscapingClassRemapper(outputNode);
 
         try {
@@ -106,12 +106,16 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
         } catch (Exception e) {
             Lwjgl3ifyCoremod.LOGGER.warn("Couldn't remap class {}", className, e);
             return false;
+        } finally {
+            // ThreadLocal cleaned after reading below
         }
 
-        if (transformed) {
+        final boolean didTransform = Boolean.TRUE.equals(transformedFlag.get());
+        transformedFlag.remove();
+        if (didTransform) {
             nodeHandle.setNode(outputNode);
         }
-        return transformed;
+        return didTransform;
     }
 
     @Override
@@ -121,7 +125,7 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
         }
         for (int pfx = 0; pfx < fromPrefixes.length; pfx++) {
             if (typeName.startsWith(fromPrefixes[pfx])) {
-                transformed = true;
+                transformedFlag.set(Boolean.TRUE);
                 return toPrefixes[pfx] + typeName.substring(fromPrefixes[pfx].length());
             }
         }

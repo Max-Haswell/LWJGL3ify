@@ -59,29 +59,49 @@ public class Lwjgl3ify {
     public void postInit(FMLPostInitializationEvent event) {
         PROXY.registerEventHandler();
         final LaunchClassLoader loader = Launch.classLoader;
+        if (loader == null) {
+            return;
+        }
         try {
             final Field clExclusionsF = loader.getClass()
                 .getDeclaredField("classLoaderExceptions");
             final Field tfExclusionsF = loader.getClass()
                 .getDeclaredField("transformerExceptions");
-            clExclusionsF.setAccessible(true);
-            tfExclusionsF.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            final Set<String> clExclusions = (Set<String>) clExclusionsF.get(loader);
-            @SuppressWarnings("unchecked")
-            final Set<String> tfExclusions = (Set<String>) tfExclusionsF.get(loader);
-            final ArrayList<String> clExclusionsSorted = new ArrayList<>(clExclusions);
-            clExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
-            final ArrayList<String> tfExclusionsSorted = new ArrayList<>(tfExclusions);
-            tfExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
-            for (String exclusion : clExclusionsSorted) {
-                LOG.info("LaunchClassLoader loader exclusion: {}", exclusion);
+            Set<String> clExclusions;
+            Set<String> tfExclusions;
+            try {
+                clExclusionsF.setAccessible(true);
+                tfExclusionsF.setAccessible(true);
+                @SuppressWarnings("unchecked")
+                final Set<String> clExTmp = (Set<String>) clExclusionsF.get(loader);
+                @SuppressWarnings("unchecked")
+                final Set<String> tfExTmp = (Set<String>) tfExclusionsF.get(loader);
+                clExclusions = clExTmp;
+                tfExclusions = tfExTmp;
+            } catch (RuntimeException accessDenied) {
+                @SuppressWarnings("unchecked")
+                final Set<String> clExTmp = UnsafeHacks.getField(clExclusionsF, loader);
+                @SuppressWarnings("unchecked")
+                final Set<String> tfExTmp = UnsafeHacks.getField(tfExclusionsF, loader);
+                clExclusions = clExTmp;
+                tfExclusions = tfExTmp;
             }
-            for (String exclusion : tfExclusionsSorted) {
-                LOG.info("LaunchClassLoader transformer exclusion: {}", exclusion);
+            if (clExclusions != null) {
+                final ArrayList<String> clExclusionsSorted = new ArrayList<>(clExclusions);
+                clExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
+                for (String exclusion : clExclusionsSorted) {
+                    LOG.info("LaunchClassLoader loader exclusion: {}", exclusion);
+                }
             }
-        } catch (ReflectiveOperationException e) {
-            LOG.warn(e);
+            if (tfExclusions != null) {
+                final ArrayList<String> tfExclusionsSorted = new ArrayList<>(tfExclusions);
+                tfExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
+                for (String exclusion : tfExclusionsSorted) {
+                    LOG.info("LaunchClassLoader transformer exclusion: {}", exclusion);
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.warn("Failed to inspect LaunchClassLoader exclusions", e);
         }
     }
 }

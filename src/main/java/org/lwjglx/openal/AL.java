@@ -13,10 +13,12 @@ import me.eigenraven.lwjgl3ify.core.Config;
 
 public class AL {
 
+    private static final Object AL_LOCK = new Object();
+
     static ALCdevice alcDevice;
     static ALCcontext alcContext;
 
-    private static boolean created = false;
+    private static volatile boolean created = false;
 
     static {
         Sys.initialize(); // init using dummy sys method
@@ -33,50 +35,83 @@ public class AL {
 
     public static void create(String deviceArguments, int contextFrequency, int contextRefresh,
         boolean contextSynchronized, boolean openDevice) throws LWJGLException {
-        try (MemoryStack stack = stackPush()) {
-            IntBuffer attribs = stack.mallocInt(16);
-
-            attribs.put(org.lwjgl.openal.ALC10.ALC_FREQUENCY);
-            attribs.put(contextFrequency);
-
-            attribs.put(org.lwjgl.openal.ALC10.ALC_REFRESH);
-            attribs.put(contextRefresh);
-
-            attribs.put(org.lwjgl.openal.ALC10.ALC_SYNC);
-            attribs.put(contextSynchronized ? org.lwjgl.openal.ALC10.ALC_TRUE : org.lwjgl.openal.ALC10.ALC_FALSE);
-
-            /////////////////////////////////////////////
-            // HRTF
-            if (!Config.OPENAL_ENABLE_HRTF) {
-                attribs.put(org.lwjgl.openal.SOFTHRTF.ALC_HRTF_SOFT);
-                attribs.put(org.lwjgl.openal.ALC10.ALC_FALSE);
-
-                attribs.put(org.lwjgl.openal.SOFTHRTF.ALC_HRTF_ID_SOFT);
-                attribs.put(0);
+        synchronized (AL_LOCK) {
+            if (created) {
+                destroy();
             }
-            /////////////////////////////////////////////
-
-            attribs.put(org.lwjgl.openal.EXTEfx.ALC_MAX_AUXILIARY_SENDS);
-            attribs.put(4);
-
-            attribs.put(0);
-            attribs.flip();
 
             long deviceHandle = org.lwjgl.openal.ALC10.alcOpenDevice(deviceArguments);
-
-            if (deviceHandle == 0) {
+            if (deviceHandle == 0L) {
                 throw new LWJGLException(
                     "Could not open ALC device: " + (deviceArguments == null ? "default" : deviceArguments));
             }
 
-            alcDevice = new ALCdevice(deviceHandle);
-            final ALCCapabilities deviceCaps = org.lwjgl.openal.ALC.createCapabilities(deviceHandle);
+            boolean deviceOwned = true;
+            try {
+                final ALCCapabilities deviceCaps = org.lwjgl.openal.ALC.createCapabilities(deviceHandle);
+                org.lwjgl.openal.ALC.setCapabilities(deviceCaps);
 
-            long contextHandle = org.lwjgl.openal.ALC10.alcCreateContext(AL.getDevice().device, attribs);
-            alcContext = new ALCcontext(contextHandle);
-            org.lwjgl.openal.ALC10.alcMakeContextCurrent(contextHandle);
-            org.lwjgl.openal.AL.createCapabilities(deviceCaps);
-            created = true;
+                try (MemoryStack stack = stackPush()) {
+                    IntBuffer attribs = stack.mallocInt(16);
+
+                    attribs.put(org.lwjgl.openal.ALC10.ALC_FREQUENCY);
+                    attribs.put(contextFrequency);
+
+                    attribs.put(org.lwjgl.openal.ALC10.ALC_REFRESH);
+                    attribs.put(contextRefresh);
+
+                    attribs.put(org.lwjgl.openal.ALC10.ALC_SYNC);
+                    attribs.put(
+                        contextSynchronized ? org.lwjgl.openal.ALC10.ALC_TRUE : org.lwjgl.openal.ALC10.ALC_FALSE);
+
+                    // HRTF (only request if supported by the device)
+                    if (deviceCaps.ALC_SOFT_HRTF && !Config.OPENAL_ENABLE_HRTF) {
+                        attribs.put(org.lwjgl.openal.SOFTHRTF.ALC_HRTF_SOFT);
+                        attribs.put(org.lwjgl.openal.ALC10.ALC_FALSE);
+
+                        attribs.put(org.lwjgl.openal.SOFTHRTF.ALC_HRTF_ID_SOFT);
+                        attribs.put(0);
+                    }
+
+                    // EFX auxiliary sends (only if device supports ALC_EXT_EFX)
+                    if (deviceCaps.ALC_EXT_EFX) {
+                        attribs.put(org.lwjgl.openal.EXTEfx.ALC_MAX_AUXILIARY_SENDS);
+                        attribs.put(4);
+                    }
+
+                    attribs.put(0);
+                    attribs.flip();
+
+                    long contextHandle = org.lwjgl.openal.ALC10.alcCreateContext(deviceHandle, attribs);
+                    if (contextHandle == 0L) {
+                        throw new LWJGLException("Could not create OpenAL context for device: "
+                            + (deviceArguments == null ? "default" : deviceArguments));
+                    }
+
+                    if (!org.lwjgl.openal.ALC10.alcMakeContextCurrent(contextHandle)) {
+                        org.lwjgl.openal.ALC10.alcDestroyContext(contextHandle);
+                        throw new LWJGLException("Could not make OpenAL context current");
+                    }
+
+                    alcDevice = new ALCdevice(deviceHandle);
+                    alcContext = new ALCcontext(contextHandle);
+                    org.lwjgl.openal.AL.createCapabilities(deviceCaps);
+                    created = true;
+                    deviceOwned = false;
+                }
+            } catch (LWJGLException e) {
+                if (deviceOwned) {
+                    org.lwjgl.openal.ALC.setCapabilities(null);
+                    org.lwjgl.openal.ALC10.alcCloseDevice(deviceHandle);
+                }
+                throw e;
+            } catch (Throwable t) {
+                if (deviceOwned) {
+                    org.lwjgl.openal.ALC.setCapabilities(null);
+                    org.lwjgl.openal.ALC10.alcCloseDevice(deviceHandle);
+                }
+                throw new LWJGLException("Failed to initialize OpenAL", t);
+            }
         }
     }
 
@@ -85,15 +120,23 @@ public class AL {
     }
 
     public static void destroy() {
-        if (alcContext != null) {
-            org.lwjgl.openal.ALC10.alcDestroyContext(alcContext.context);
+        synchronized (AL_LOCK) {
+            org.lwjgl.openal.ALC10.alcMakeContextCurrent(0L);
+            org.lwjgl.openal.AL.setCurrentThread(null);
+            org.lwjgl.openal.AL.setCurrentProcess(null);
+            org.lwjgl.openal.ALC.setCapabilities(null);
+            if (alcContext != null) {
+                org.lwjgl.openal.ALC10.alcDestroyContext(alcContext.context);
+                alcContext.setInvalid();
+            }
+            if (alcDevice != null) {
+                org.lwjgl.openal.ALC10.alcCloseDevice(alcDevice.device);
+                alcDevice.setInvalid();
+            }
+            alcContext = null;
+            alcDevice = null;
+            created = false;
         }
-        if (alcDevice != null) {
-            org.lwjgl.openal.ALC10.alcCloseDevice(alcDevice.device);
-        }
-        alcContext = null;
-        alcDevice = null;
-        created = false;
     }
 
     public static org.lwjglx.openal.ALCcontext getContext() {

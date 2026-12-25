@@ -90,9 +90,10 @@ public class Lwjgl3ifyEventLoop {
                     case SDL_EVENT_MOUSE_WHEEL -> {
                         float xoffset = mouseWheelEvent.x();
                         float yoffset = mouseWheelEvent.y();
-
-                        Mouse
-                            .addWheelEvent(yoffset == 0 ? (Config.INPUT_INVERT_X_WHEEL ? -xoffset : xoffset) : yoffset);
+                        final float delta = yoffset == 0 ? (Config.INPUT_INVERT_X_WHEEL ? -xoffset : xoffset) : yoffset;
+                        if (delta != 0.0f) {
+                            Mouse.addWheelEvent(delta);
+                        }
                     }
                     case SDL_EVENT_KEYMAP_CHANGED -> {
                         Lwjgl3ify.LOG.info("System keyboard layout changed, reloading key names");
@@ -108,11 +109,15 @@ public class Lwjgl3ifyEventLoop {
                 }
             }
         }
+        if (peepedEvents < 0) {
+            Lwjgl3ify.LOG.warn("SDL_PeepEvents failed: {}", SDL_GetError());
+        }
         Mouse.sdlMouseButtonFlags = nSDL_GetMouseState(0, 0);
     }
 
     private static char rawKeyCodeToChar(int rawKeyCode) {
-        if (rawKeyCode < 0xFFFF) {
+        if (rawKeyCode >= 0 && rawKeyCode < 0xFFFF && Character.isValidCodePoint(rawKeyCode)
+            && !Character.isSurrogate((char) rawKeyCode)) {
             return (char) rawKeyCode;
         } else {
             return '\0';
@@ -223,7 +228,7 @@ public class Lwjgl3ifyEventLoop {
         } else if (rawKeyCode >= SDLK_KP_1 && rawKeyCode <= SDLK_KP_0
             && (kmods & SDL_KMOD_NUM) != 0
             && (kmods & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0
-            && !SDL_TextInputActive(Display.getWindow())) {
+            && (Display.getWindow() == NULL || !SDL_TextInputActive(Display.getWindow()))) {
                 int digit = rawKeyCode == SDLK_KP_0 ? '0' : '1' + rawKeyCode - SDLK_KP_1;
                 Keyboard.addSdlKeyEvent(keyCode, scanCode, enumAction, kmods, digit, ns);
             } else { // Other key with no char event associated

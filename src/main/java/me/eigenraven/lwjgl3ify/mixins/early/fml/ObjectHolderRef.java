@@ -14,6 +14,7 @@ import com.google.common.base.Throwables;
 
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.common.registry.GameData;
+import me.eigenraven.lwjgl3ify.UnsafeHacks;
 
 @Mixin(targets = { "cpw.mods.fml.common.registry.ObjectHolderRef" }, remap = false)
 public class ObjectHolderRef {
@@ -38,8 +39,10 @@ public class ObjectHolderRef {
     public static void makeWritable(Field f) {
         try {
             f.setAccessible(true);
-        } catch (Exception e) {
-            throw Throwables.propagate(e);
+        } catch (Throwable e) {
+            if (!UnsafeHacks.isUnsafeAvailable()) {
+                throw Throwables.propagate(e);
+            }
         }
     }
 
@@ -49,17 +52,20 @@ public class ObjectHolderRef {
      */
     @Overwrite(remap = false)
     public void apply() {
+        if (field == null) {
+            return;
+        }
         Object thing;
         RegistryNamespaced registry;
         if (isBlock) {
             registry = GameData.getBlockRegistry();
-            thing = registry.getObject(injectedObject);
+            thing = registry != null ? registry.getObject(injectedObject) : null;
             if (thing == Blocks.air) {
                 thing = null;
             }
         } else if (isItem) {
             registry = GameData.getItemRegistry();
-            thing = registry.getObject(injectedObject);
+            thing = registry != null ? registry.getObject(injectedObject) : null;
         } else {
             thing = null;
         }
@@ -77,7 +83,18 @@ public class ObjectHolderRef {
             field.set(null, thing);
             FMLLog.finer("Set field " + field.toString() + " to " + thing);
         } catch (Throwable e) {
-            FMLLog.log(Level.WARN, e, "Unable to set %s with value %s (%s)", this.field, thing, this.injectedObject);
+            try {
+                UnsafeHacks.setField(field, null, thing);
+                FMLLog.finer("Set final field " + field.toString() + " to " + thing);
+            } catch (Throwable fallbackError) {
+                FMLLog.log(
+                    Level.WARN,
+                    e,
+                    "Unable to set %s with value %s (%s)",
+                    this.field,
+                    thing,
+                    this.injectedObject);
+            }
         }
     }
 }

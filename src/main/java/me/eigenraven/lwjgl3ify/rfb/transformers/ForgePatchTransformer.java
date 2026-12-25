@@ -4,7 +4,6 @@ import static org.objectweb.asm.Opcodes.*;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.jar.Manifest;
 
 import org.apache.logging.log4j.LogManager;
@@ -64,13 +63,30 @@ public class ForgePatchTransformer implements RfbClassTransformer {
             return false;
         }
         switch (className) {
-            case CLASS_PATCH_MANAGER -> tfClassPatchManager(classNode);
-            case TRACING_PRINT_STREAM -> tfTracingPrintStream(classNode);
-            case FML_SECURITY_MANAGER -> tfFmlSecurityManager(classNode);
-            case ENUM_HELPER -> tfEnumHelper(classNode);
-            case PROGRESS_BAR -> tfProgressBar(classNode);
+            case CLASS_PATCH_MANAGER -> {
+                tfClassPatchManager(classNode);
+                return true;
+            }
+            case TRACING_PRINT_STREAM -> {
+                tfTracingPrintStream(classNode);
+                return true;
+            }
+            case FML_SECURITY_MANAGER -> {
+                tfFmlSecurityManager(classNode);
+                return true;
+            }
+            case ENUM_HELPER -> {
+                tfEnumHelper(classNode);
+                return true;
+            }
+            case PROGRESS_BAR -> {
+                tfProgressBar(classNode);
+                return true;
+            }
+            default -> {
+                return false;
+            }
         }
-        return true;
     }
 
     private void tfClassPatchManager(@NotNull ClassNodeHandle handle) {
@@ -263,9 +279,11 @@ public class ForgePatchTransformer implements RfbClassTransformer {
                 break;
             }
         }
-        Objects.requireNonNull(mStep, "Could not find ProgressBar.step(String)V");
+        if (mStep == null || mStep.instructions == null) {
+            logger.warn("Could not find ProgressBar.step(String)V in {}", PROGRESS_BAR);
+            return;
+        }
         final InsnList insns = mStep.instructions;
-        Objects.requireNonNull(insns);
         AbstractInsnNode retNode = null;
         for (int i = insns.size() - 1; i >= 0; i--) {
             final AbstractInsnNode in = insns.get(i);
@@ -274,7 +292,10 @@ public class ForgePatchTransformer implements RfbClassTransformer {
                 break;
             }
         }
-        Objects.requireNonNull(retNode);
+        if (retNode == null) {
+            logger.warn("Could not find RETURN in ProgressBar.step(String)V");
+            return;
+        }
         final MethodInsnNode myCall = new MethodInsnNode(
             INVOKESTATIC,
             "me/eigenraven/lwjgl3ify/redirects/ProgressBar",

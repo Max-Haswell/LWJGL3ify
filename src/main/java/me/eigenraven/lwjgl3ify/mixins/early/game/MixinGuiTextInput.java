@@ -1,7 +1,6 @@
 package me.eigenraven.lwjgl3ify.mixins.early.game;
 
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraft.client.gui.GuiScreenBook;
 import net.minecraft.client.gui.inventory.GuiEditSign;
 
 import org.spongepowered.asm.mixin.Mixin;
@@ -11,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import me.eigenraven.lwjgl3ify.client.TextFieldHandler;
 
-@Mixin({ GuiEditSign.class, GuiScreenBook.class })
+@Mixin(GuiEditSign.class)
 public abstract class MixinGuiTextInput extends GuiScreen {
 
     @Inject(method = "initGui()V", at = @At("HEAD"))

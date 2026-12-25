@@ -56,6 +56,9 @@ public class Pack200 {
 
         @Override
         public void unpack(InputStream in, JarOutputStream out) throws IOException {
+            if (in == null || out == null) {
+                throw new IOException("InputStream and JarOutputStream must not be null");
+            }
             // The Apache library doesn't handle LzmaInputStreams well
             final byte[] allData = IOUtils.toByteArray(in);
             parent.unpack(new ByteArrayInputStream(allData), out);
@@ -65,6 +68,9 @@ public class Pack200 {
 
         @Override
         public void unpack(File in, JarOutputStream out) throws IOException {
+            if (in == null || out == null) {
+                throw new IOException("Input file and JarOutputStream must not be null");
+            }
             parent.unpack(in, out);
             out.flush();
         }

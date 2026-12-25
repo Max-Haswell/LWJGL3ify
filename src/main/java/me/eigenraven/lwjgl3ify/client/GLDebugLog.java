@@ -8,6 +8,9 @@ import org.lwjgl.opengl.GLDebugMessageCallback;
 
 public class GLDebugLog {
 
+    // Retain strong reference so GC does not free the native GLDebugMessageCallback trampoline while registered
+    private static GLDebugMessageCallback debugMessageCallback;
+
     private static void printDetail(java.io.PrintStream stream, String type, String message) {
         stream.printf("  %s: %s\n", type, message);
     }
@@ -17,7 +20,7 @@ public class GLDebugLog {
          * We can not just use a fixed stacktrace element offset, because some methods
          * are intercepted and some are not. So, check the package name.
          */
-        StackTraceElement[] elems = filterStackTrace(new Throwable(), 4).getStackTrace();
+        StackTraceElement[] elems = filterStackTrace(new Throwable(), 0).getStackTrace();
         for (StackTraceElement ste : elems) {
             output.accept(ste.toString());
         }
@@ -25,12 +28,18 @@ public class GLDebugLog {
 
     public static Throwable filterStackTrace(Throwable throwable, int offset) {
         StackTraceElement[] elems = throwable.getStackTrace();
-        StackTraceElement[] filtered = new StackTraceElement[elems.length];
+        int start = Math.max(0, offset);
+        StackTraceElement[] filtered = new StackTraceElement[Math.max(0, elems.length - start)];
         int j = 0;
-        for (int i = offset; i < elems.length; i++) {
+        for (int i = start; i < elems.length; i++) {
             String className = elems[i].getClassName();
             if (className == null) {
                 className = "";
+            }
+            if (className.startsWith("me.eigenraven.lwjgl3ify.client.GLDebugLog")
+                || className.startsWith("org.lwjgl.opengl.GL")
+                || className.startsWith("java.lang.Throwable")) {
+                continue;
             }
             filtered[j++] = elems[i];
         }
@@ -105,7 +114,7 @@ public class GLDebugLog {
         final java.io.PrintStream stream = org.lwjgl.system.APIUtil.DEBUG_STREAM;
         if (caps.OpenGL43) {
             org.lwjgl.system.APIUtil.apiLog("[GL] Using OpenGL 4.3 for error logging.");
-            GLDebugMessageCallback proc = GLDebugMessageCallback
+            debugMessageCallback = GLDebugMessageCallback
                 .create((source, type, id, severity, length, message, userParam) -> {
                     String level;
                     if (severity == GL43.GL_DEBUG_SEVERITY_NOTIFICATION) {
@@ -124,7 +133,7 @@ public class GLDebugLog {
                     printTrace(stream);
 
                 });
-            GL43.glDebugMessageCallback(proc, org.lwjgl.system.MemoryUtil.NULL);
+            GL43.glDebugMessageCallback(debugMessageCallback, org.lwjgl.system.MemoryUtil.NULL);
             if ((GL11.glGetInteger(GL43.GL_CONTEXT_FLAGS) & GL43.GL_CONTEXT_FLAG_DEBUG_BIT) == 0) {
                 org.lwjgl.system.APIUtil.apiLog("[GL] Warning: A non-debug context may not produce any debug output.");
                 GL11.glEnable(GL43.GL_DEBUG_OUTPUT);

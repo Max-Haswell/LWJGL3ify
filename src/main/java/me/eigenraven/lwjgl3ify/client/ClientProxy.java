@@ -34,12 +34,18 @@ public class ClientProxy extends CommonProxy {
             javaVersionRaw = javaVersionRaw.substring(0, 29) + "...";
         }
         javaVersion = javaVersionRaw;
-        final int sdlVer = SDLVersion.SDL_GetVersion();
-        final int sdlMajor = SDLVersion.SDL_VERSIONNUM_MAJOR(sdlVer);
-        final int sdlMinor = SDLVersion.SDL_VERSIONNUM_MINOR(sdlVer);
-        final int sdlMicro = SDLVersion.SDL_VERSIONNUM_MICRO(sdlVer);
-        lwjglVersion = String
-            .format("LWJGL: %s  SDL: %d.%d.%d", org.lwjgl.Version.getVersion(), sdlMajor, sdlMinor, sdlMicro);
+        String lwjglVerStr;
+        try {
+            final int sdlVer = SDLVersion.SDL_GetVersion();
+            final int sdlMajor = SDLVersion.SDL_VERSIONNUM_MAJOR(sdlVer);
+            final int sdlMinor = SDLVersion.SDL_VERSIONNUM_MINOR(sdlVer);
+            final int sdlMicro = SDLVersion.SDL_VERSIONNUM_MICRO(sdlVer);
+            lwjglVerStr = String
+                .format("LWJGL: %s  SDL: %d.%d.%d", org.lwjgl.Version.getVersion(), sdlMajor, sdlMinor, sdlMicro);
+        } catch (Throwable t) {
+            lwjglVerStr = "LWJGL: " + org.lwjgl.Version.getVersion();
+        }
+        lwjglVersion = lwjglVerStr;
     }
 
     @Override
@@ -110,8 +116,12 @@ public class ClientProxy extends CommonProxy {
         final GuiScreen newScreen = event.gui;
         if (gameIsLoading.get()) {
             gameIsLoading.set(false);
-            MainThreadExec.runOnMainThread(
-                () -> { SDLVideo.SDL_SetWindowProgressState(Display.getWindow(), SDLVideo.SDL_PROGRESS_STATE_NONE); });
+            MainThreadExec.runOnMainThread(() -> {
+                final long window = Display.getWindow();
+                if (window != 0L) {
+                    SDLVideo.SDL_SetWindowProgressState(window, SDLVideo.SDL_PROGRESS_STATE_NONE);
+                }
+            });
         }
         if (oldScreen != newScreen) {
             TextFieldHandler.resetTextInput();
@@ -137,7 +147,11 @@ public class ClientProxy extends CommonProxy {
         float curUnit = 1.0f;
         for (final Iterator<ProgressManager.ProgressBar> it = ProgressManager.barIterator(); it.hasNext();) {
             final ProgressManager.ProgressBar bar = it.next();
-            final float barUnit = 1.0f / (bar.getSteps() + 1);
+            final int steps = bar.getSteps();
+            if (steps < 0) {
+                continue;
+            }
+            final float barUnit = 1.0f / (steps + 1);
             final float barProgress = (bar.getStep() + 1) * barUnit;
             newProgress += curUnit * barProgress;
             curUnit *= barUnit;
@@ -149,8 +163,10 @@ public class ClientProxy extends CommonProxy {
         final float finalNewProgress = newProgress;
         MainThreadExec.runOnMainThread(() -> {
             final long window = Display.getWindow();
-            SDLVideo.SDL_SetWindowProgressState(window, SDLVideo.SDL_PROGRESS_STATE_NORMAL);
-            SDLVideo.SDL_SetWindowProgressValue(window, finalNewProgress);
+            if (window != 0L) {
+                SDLVideo.SDL_SetWindowProgressState(window, SDLVideo.SDL_PROGRESS_STATE_NORMAL);
+                SDLVideo.SDL_SetWindowProgressValue(window, finalNewProgress);
+            }
         });
         lastProgress = finalNewProgress;
     }

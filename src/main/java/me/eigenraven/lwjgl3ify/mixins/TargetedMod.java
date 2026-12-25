@@ -10,15 +10,23 @@ import com.gtnewhorizon.gtnhmixins.builders.TargetModBuilder;
 
 public enum TargetedMod implements ITargetMod {
 
-    FASTCRAFT_1_25(new TargetModBuilder().setTargetClass("fastcraft.a")
+        FASTCRAFT_1_25(new TargetModBuilder().setTargetClass("fastcraft.a")
         .setClassNodeTest(cn -> {
+            if (cn == null || cn.methods == null) {
+                return false;
+            }
             // we look for the strings in the call :
             // Launch.blackboard.put("fcVersion", "1.25");
             for (MethodNode mn : cn.methods) {
+                if (mn.instructions == null) {
+                    continue;
+                }
                 for (AbstractInsnNode node : mn.instructions.toArray()) {
                     if (node instanceof LdcInsnNode && "fcVersion".equals(((LdcInsnNode) node).cst)) {
                         AbstractInsnNode next = node.getNext();
-                        return next instanceof LdcInsnNode && "1.25".equals(((LdcInsnNode) next).cst);
+                        if (next instanceof LdcInsnNode && "1.25".equals(((LdcInsnNode) next).cst)) {
+                            return true;
+                        }
                     }
                 }
             }

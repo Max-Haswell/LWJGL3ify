@@ -21,25 +21,29 @@ public class Lwjgl3ifyHotswapPlugin {
     @OnClassLoadEvent(classNameRegexp = ".*", events = LoadEvent.REDEFINE)
     public static byte[] reloadClass(byte[] inputClassBytes, ClassLoader classLoader, String className,
         ProtectionDomain protectionDomain) {
+        if (inputClassBytes == null || classLoader == null) {
+            return inputClassBytes;
+        }
         final Thread curThread = Thread.currentThread();
         final ClassLoader ctxLoader = curThread.getContextClassLoader();
         try {
-            if (classLoader.getClass()
-                .getName()
-                .equals("net.minecraft.launchwrapper.LaunchClassLoader")) {
+            if ("net.minecraft.launchwrapper.LaunchClassLoader".equals(
+                classLoader.getClass()
+                    .getName())) {
                 LOGGER.debug("Retransforming {}", className);
-                PluginManager.getInstance()
-                    .initClassLoader(classLoader, protectionDomain);
+                if (protectionDomain != null) {
+                    PluginManager.getInstance()
+                        .initClassLoader(classLoader, protectionDomain);
+                }
                 final Class<?> helper = Class
                     .forName("me.eigenraven.lwjgl3ify.hotswap.TransformHelper", true, classLoader);
                 curThread.setContextClassLoader(classLoader);
                 byte[] newClassBytes = (byte[]) helper
                     .getMethod("transform", classLoader.getClass(), String.class, byte[].class)
                     .invoke(null, classLoader, className, inputClassBytes);
-                curThread.setContextClassLoader(ctxLoader);
-                return newClassBytes;
+                return newClassBytes != null ? newClassBytes : inputClassBytes;
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             LOGGER.error("Error when attempting to pass {} through LaunchClassLoader", e, className);
             e.printStackTrace();
         } finally {

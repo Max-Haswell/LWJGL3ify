@@ -76,8 +76,10 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
             if (classNode.interfaces == null) {
                 classNode.interfaces = new ArrayList<>(1);
             }
-            classNode.interfaces.add(MARKER_IFACE.getInternalName());
-            transformed = true;
+            if (!classNode.interfaces.contains(MARKER_IFACE.getInternalName())) {
+                classNode.interfaces.add(MARKER_IFACE.getInternalName());
+                transformed = true;
+            }
         }
 
         final Type classType = Type.getObjectType(className.replace('.', '/'));
@@ -107,6 +109,10 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
             return transformed;
         }
 
+        if (classNode.methods.stream().anyMatch(m -> CREATE_METHOD_NAME.equals(m.name))) {
+            return transformed;
+        }
+
         classNodeHandle.computeMaxs();
         classNodeHandle.computeFrames();
 
@@ -116,6 +122,7 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
 
         // Static methods named "create" with first argument as a string
         List<MethodNode> candidates = constructors.stream()
+            .filter(ctor -> Type.getMethodType(ctor.desc).getArgumentTypes().length >= 2)
             .map(ctor -> {
                 final String[] exceptions = ctor.exceptions == null ? null : ctor.exceptions.toArray(new String[0]);
                 final Type ctorDesc = Type.getMethodType(ctor.desc);
@@ -228,7 +235,7 @@ public class ExtensibleEnumTransformer implements RfbClassTransformer {
                 throw new IllegalStateException("Enum has create method but we could not find $VALUES");
             }
 
-            values.access &= values.access & ~Opcodes.ACC_FINAL; // Strip the final so JITer doesn't inline things.
+            values.access &= ~Opcodes.ACC_FINAL; // Strip the final so JITer doesn't inline things.
 
             mtd.access |= Opcodes.ACC_SYNCHRONIZED;
             mtd.instructions.clear();

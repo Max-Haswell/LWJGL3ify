@@ -85,14 +85,15 @@ public class MainThreadExec {
     }
 
     private static <V> V futureGet(Future<V> future) {
-        while (true) {
-            try {
-                return future.get();
-            } catch (ExecutionException e) {
-                throw Throwables.propagate(e.getCause());
-            } catch (InterruptedException e) {
-                // continue
-            }
+        try {
+            return future.get();
+        } catch (ExecutionException e) {
+            final Throwable cause = e.getCause() != null ? e.getCause() : e;
+            Throwables.throwIfUnchecked(cause);
+            throw new RuntimeException(cause);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while waiting for SDL main thread task", e);
         }
     }
 
@@ -122,8 +123,9 @@ public class MainThreadExec {
             } else {
                 return futureGet(executor.submit(bindClassloader(r)));
             }
-        } catch (Exception e) {
-            throw Throwables.propagate(e);
+        } catch (Throwable t) {
+            Throwables.throwIfUnchecked(t);
+            throw new RuntimeException(t);
         }
     }
 

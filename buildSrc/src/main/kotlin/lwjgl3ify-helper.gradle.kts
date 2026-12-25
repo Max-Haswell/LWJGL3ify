@@ -70,7 +70,8 @@ private val supportedNatives = listOf(
 private val nativesByName: Map<String, LwjglPlatform> = supportedNatives.associateBy { n -> n.name.get() }
 
 private val hostNativeClassifier = (project.extensions.getByName("lwjgl3Natives")!! as String).removePrefix("natives-")
-private val hostNativePlatform = nativesByName[hostNativeClassifier]!!;
+private val hostNativePlatform = nativesByName[hostNativeClassifier]
+    ?: throw GradleException("Unsupported LWJGL3 native classifier: 'natives-$hostNativeClassifier'");
 
 private val lwjgl3Bindings = listOf(
     LwjglBinding(""),
@@ -130,8 +131,11 @@ abstract class Lwjgl3JsonMaker : DefaultTask() {
             var versionInterlude = "-${lwjglVersion}"
             var versionIdx = fileName.indexOf(versionInterlude)
             if (versionIdx == -1) {
-                versionInterlude = "-3.4.2-SNAPSHOT"
-                versionIdx = fileName.indexOf(versionInterlude)
+                val dynamicMatch = Regex("-\\d+\\.\\d+\\.\\d+(?:-[A-Za-z0-9.]+)?(?=(?:-natives-[^-]+)?\\.jar$)").find(fileName)
+                if (dynamicMatch != null) {
+                    versionInterlude = dynamicMatch.value
+                    versionIdx = dynamicMatch.range.first
+                }
             }
             if (versionIdx == -1) {
                 logger.error("Could not determine lwjgl version in file $file")
@@ -210,8 +214,8 @@ abstract class Lwjgl3JsonMaker : DefaultTask() {
             outArr += JsonObject(outObj)
             outCurseArr += JsonObject(curseObj)
         }
-        outArr.sortBy { j -> (j["name"] as JsonPrimitive).toString() }
-        outCurseArr.sortBy { j -> (j["name"] as JsonPrimitive).toString() }
+        outArr.sortBy { j -> (j["name"] as JsonPrimitive).content }
+        outCurseArr.sortBy { j -> (j["name"] as JsonPrimitive).content }
         outputFile.asFile.get().writeText(outArr.joinToString(",\n") { j -> j.toString() }, Charsets.UTF_8)
         outputFileCurse.asFile.get().writeText(outCurseArr.joinToString(",\n") { j -> j.toString() }, Charsets.UTF_8)
     }

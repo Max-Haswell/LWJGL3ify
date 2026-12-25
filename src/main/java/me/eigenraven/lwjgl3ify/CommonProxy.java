@@ -13,13 +13,20 @@ public class CommonProxy {
         try {
             Class<?> cofhATTransformer = Class.forName("cofh.asm.CoFHAccessTransformer");
             Field superClassesField = cofhATTransformer.getDeclaredField("superClasses");
-            superClassesField.setAccessible(true);
-            HashMap<String, String> superClasses = (HashMap<String, String>) superClassesField.get(null);
-            superClasses.put("org/lwjgl/openal/OpenALException", "java/lang/RuntimeException");
-            superClasses.put("org/lwjglx/openal/OpenALException", "java/lang/RuntimeException");
-            Lwjgl3ify.LOG.info("Installed CoFH AT compatibility");
-        } catch (ReflectiveOperationException e) {
-            // ignore - cofh not present
+            HashMap<String, String> superClasses;
+            try {
+                superClassesField.setAccessible(true);
+                superClasses = (HashMap<String, String>) superClassesField.get(null);
+            } catch (RuntimeException accessDenied) {
+                superClasses = UnsafeHacks.getField(superClassesField, null);
+            }
+            if (superClasses != null) {
+                superClasses.put("org/lwjgl/openal/OpenALException", "java/lang/RuntimeException");
+                superClasses.put("org/lwjglx/openal/OpenALException", "java/lang/RuntimeException");
+                Lwjgl3ify.LOG.info("Installed CoFH AT compatibility");
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // ignore - cofh not present or inaccessible
         }
     }
 }

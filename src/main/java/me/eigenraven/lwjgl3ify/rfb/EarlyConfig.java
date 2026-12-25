@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Objects;
@@ -11,6 +12,7 @@ import java.util.Set;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.gtnewhorizons.retrofuturabootstrap.api.RetroFuturaBootstrap;
 
 public class EarlyConfig {
@@ -73,15 +75,18 @@ public class EarlyConfig {
         public String[] extensibleEnums;
     }
 
-    private static boolean isLoaded = false;
+    private static volatile boolean isLoaded = false;
 
-    public static void load() {
+    public static synchronized void load() {
         if (isLoaded) {
             return;
         }
-        isLoaded = true;
 
         final Path gamePath = RetroFuturaBootstrap.API.gameDirectory();
+        if (gamePath == null) {
+            isLoaded = true;
+            return;
+        }
         final Path earlyConfigPath = gamePath.resolve("config")
             .resolve("lwjgl3ify-early.json");
         final Gson gson = new GsonBuilder().disableJdkUnsafe()
@@ -97,22 +102,44 @@ public class EarlyConfig {
                 if (Objects.nonNull(parsedConfig)) {
                     cfg = parsedConfig;
                 }
-            } catch (IOException e) {
-                throw new RuntimeException(e);
+            } catch (IOException | JsonParseException e) {
+                System.err.println("[lwjgl3ify] Warning: Failed to read " + earlyConfigPath + ", using defaults: " + e.getMessage());
+                cfg = new ConfigObject();
             }
         }
 
         if (cfg.extensibleEnums != null) {
-            EXTENSIBLE_ENUMS.addAll(Arrays.asList(cfg.extensibleEnums));
+            for (String enumName : cfg.extensibleEnums) {
+                if (enumName != null) {
+                    final String trimmed = enumName.trim();
+                    if (!trimmed.isEmpty()) {
+                        EXTENSIBLE_ENUMS.add(trimmed);
+                    }
+                }
+            }
         }
         cfg.extensibleEnums = EXTENSIBLE_ENUMS.toArray(new String[0]);
 
+        saveAtomic(earlyConfigPath, gson, cfg);
+        isLoaded = true;
+    }
+
+    private static void saveAtomic(Path earlyConfigPath, Gson gson, ConfigObject cfg) {
         final String jsonCfg = gson.toJson(cfg);
+        final Path tmpPath = earlyConfigPath.resolveSibling(earlyConfigPath.getFileName().toString() + ".tmp");
         try {
             Files.createDirectories(earlyConfigPath.getParent());
-            Files.write(earlyConfigPath, jsonCfg.getBytes(StandardCharsets.UTF_8));
+            Files.write(tmpPath, jsonCfg.getBytes(StandardCharsets.UTF_8));
+            try {
+                Files.move(tmpPath, earlyConfigPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmpPath, earlyConfigPath, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            System.err.println("[lwjgl3ify] Warning: Failed to save " + earlyConfigPath + ": " + e.getMessage());
+            try {
+                Files.deleteIfExists(tmpPath);
+            } catch (IOException ignored) {}
         }
     }
 }

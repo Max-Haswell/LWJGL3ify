@@ -27,7 +27,7 @@ public abstract class LiteLoaderClassPathUtilities {
     private static Field classPathLoaderMap = null;
     private static Field classPathLoaderList = null;
     private static boolean canInject;
-    private static boolean canTerminate;
+    private static boolean canTerminate = true;
     private static final MethodHandle rfg$addURL;
 
     static {
@@ -60,6 +60,9 @@ public abstract class LiteLoaderClassPathUtilities {
     }
 
     public static void addURL(URLClassLoader classLoader, URL url) {
+        if (classLoader == null || url == null) {
+            return;
+        }
         if (classLoader instanceof ExtensibleClassLoader) {
             ((ExtensibleClassLoader) classLoader).addURL(url);
         } else {
@@ -72,15 +75,21 @@ public abstract class LiteLoaderClassPathUtilities {
     }
 
     public static boolean isJarOnClassPath(File jarFile) {
+        if (jarFile == null) {
+            return false;
+        }
         try {
             String jarURL = jarFile.toURI()
                 .toURL()
                 .toString();
-            URL[] classPath = RetroFuturaBootstrap.API.compatClassLoader()
-                .getURLs();
+            ClassLoader cl = RetroFuturaBootstrap.API.compatClassLoader();
+            if (!(cl instanceof URLClassLoader)) {
+                return false;
+            }
+            URL[] classPath = ((URLClassLoader) cl).getURLs();
 
             for (URL classPathEntry : classPath) {
-                if (classPathEntry.toString()
+                if (classPathEntry != null && classPathEntry.toString()
                     .equals(jarURL)) {
                     return true;
                 }
@@ -92,22 +101,33 @@ public abstract class LiteLoaderClassPathUtilities {
     }
 
     public static File getPathToResource(Class<?> contextClass, String resource) {
+        if (contextClass == null || resource == null) {
+            return null;
+        }
         URL res = contextClass.getResource(resource);
         if (res == null) {
             return null;
         } else {
             boolean returnParent = true;
             String jarPath = res.toString();
-            if (jarPath.startsWith("jar:") && jarPath.indexOf('!') > -1) {
-                jarPath = jarPath.substring(4, jarPath.indexOf('!'));
-                returnParent = false;
+            if (jarPath.startsWith("jar:")) {
+                int bangIdx = jarPath.lastIndexOf('!');
+                if (bangIdx > 4) {
+                    jarPath = jarPath.substring(4, bangIdx);
+                    returnParent = false;
+                }
             }
 
             if (jarPath.startsWith("file:")) {
                 try {
-                    File targetFile = new File(new URI(jarPath));
+                    File targetFile;
+                    try {
+                        targetFile = new File(new URI(jarPath));
+                    } catch (URISyntaxException exc) {
+                        targetFile = new File(new URI(jarPath.replace(" ", "%20")));
+                    }
                     return returnParent ? targetFile.getParentFile() : targetFile;
-                } catch (URISyntaxException exc) {
+                } catch (Exception exc) {
                     // ignored
                 }
             }

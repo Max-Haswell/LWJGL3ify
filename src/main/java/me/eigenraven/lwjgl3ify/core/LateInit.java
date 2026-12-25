@@ -13,8 +13,7 @@ public class LateInit {
         } catch (ClassNotFoundException e) {
             throw new RuntimeException(e);
         }
-        if (FMLLaunchHandler.side()
-            .isClient()) {
+        if (FMLLaunchHandler.side() != null && FMLLaunchHandler.side().isClient()) {
             Sys.initialize();
         }
     }

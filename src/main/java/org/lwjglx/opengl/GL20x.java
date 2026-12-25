@@ -35,20 +35,40 @@ public class GL20x {
     public static String glGetActiveAttrib(int program, int index, int maxLength, IntBuffer sizeType) {
         String s;
         try (MemoryStack stack = stackPush()) {
+            IntBuffer size = stack.mallocInt(1);
             IntBuffer type = stack.mallocInt(1);
-            s = GL20.glGetActiveAttrib(program, index, maxLength, sizeType, type);
-            sizeType.put(type.get(0));
+            s = GL20.glGetActiveAttrib(program, index, maxLength, size, type);
+            if (sizeType != null && sizeType.remaining() >= 2) {
+                int pos = sizeType.position();
+                sizeType.put(pos, size.get(0));
+                sizeType.put(pos + 1, type.get(0));
+                sizeType.position(pos + 2);
+            } else if (sizeType != null && sizeType.remaining() == 1) {
+                sizeType.put(size.get(0));
+            }
         }
         return s;
     }
 
     public static void glShaderSource(int shader, java.nio.ByteBuffer string) {
+        if (string == null) {
+            return;
+        }
         try (MemoryStack stack = stackPush()) {
             PointerBuffer strings = stack.mallocPointer(1);
             IntBuffer lengths = stack.mallocInt(1);
 
-            strings.put(0, string);
-            lengths.put(0, new String(string.array()).length()); // source.length());
+            int start = string.position();
+            int limit = string.limit();
+            int len = string.remaining();
+            for (int i = start; i < limit; i++) {
+                if (string.get(i) == 0) {
+                    len = i - start;
+                    break;
+                }
+            }
+            strings.put(0, MemoryUtil.memAddress(string));
+            lengths.put(0, len);
             org.lwjgl.opengl.GL20.glShaderSource(shader, strings, lengths);
         }
     }

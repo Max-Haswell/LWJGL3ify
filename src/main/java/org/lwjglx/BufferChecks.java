@@ -53,13 +53,16 @@ public class BufferChecks {
      * Helper methods to ensure a ByteBuffer is null-terminated
      */
     public static void checkNullTerminated(ByteBuffer buf) {
-        if (LWJGLUtil.CHECKS && buf.get(buf.limit() - 1) != 0) {
+        if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() <= 0 || buf.get(buf.limit() - 1) != 0)) {
             throw new IllegalArgumentException("Missing null termination");
         }
     }
 
     public static void checkNullTerminated(ByteBuffer buf, int count) {
         if (LWJGLUtil.CHECKS) {
+            if (buf == null) {
+                throw new IllegalArgumentException("Null buffer");
+            }
             int nullFound = 0;
             for (int i = buf.position(); i < buf.limit(); i++) {
                 if (buf.get(i) == 0) nullFound++;
@@ -71,21 +74,21 @@ public class BufferChecks {
 
     /** Helper method to ensure an IntBuffer is null-terminated */
     public static void checkNullTerminated(IntBuffer buf) {
-        if (LWJGLUtil.CHECKS && buf.get(buf.limit() - 1) != 0) {
+        if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() <= 0 || buf.get(buf.limit() - 1) != 0)) {
             throw new IllegalArgumentException("Missing null termination");
         }
     }
 
     /** Helper method to ensure a LongBuffer is null-terminated */
     public static void checkNullTerminated(LongBuffer buf) {
-        if (LWJGLUtil.CHECKS && buf.get(buf.limit() - 1) != 0) {
+        if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() <= 0 || buf.get(buf.limit() - 1) != 0)) {
             throw new IllegalArgumentException("Missing null termination");
         }
     }
 
     /** Helper method to ensure a PointerBuffer is null-terminated */
     public static void checkNullTerminated(PointerBuffer buf) {
-        if (LWJGLUtil.CHECKS && buf.get(buf.limit() - 1) != 0) {
+        if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() <= 0 || buf.get(buf.limit() - 1) != 0)) {
             throw new IllegalArgumentException("Missing null termination");
         }
     }
@@ -98,43 +101,45 @@ public class BufferChecks {
      * Helper methods to ensure a buffer is direct (and, implicitly, non-null).
      */
     public static void checkDirect(ByteBuffer buf) {
-        if (LWJGLUtil.CHECKS && !buf.isDirect()) {
+        if (LWJGLUtil.CHECKS && (buf == null || !buf.isDirect())) {
             throw new IllegalArgumentException("ByteBuffer is not direct");
         }
     }
 
     public static void checkDirect(ShortBuffer buf) {
-        if (LWJGLUtil.CHECKS && !buf.isDirect()) {
+        if (LWJGLUtil.CHECKS && (buf == null || !buf.isDirect())) {
             throw new IllegalArgumentException("ShortBuffer is not direct");
         }
     }
 
     public static void checkDirect(IntBuffer buf) {
-        if (LWJGLUtil.CHECKS && !buf.isDirect()) {
+        if (LWJGLUtil.CHECKS && (buf == null || !buf.isDirect())) {
             throw new IllegalArgumentException("IntBuffer is not direct");
         }
     }
 
     public static void checkDirect(LongBuffer buf) {
-        if (LWJGLUtil.CHECKS && !buf.isDirect()) {
+        if (LWJGLUtil.CHECKS && (buf == null || !buf.isDirect())) {
             throw new IllegalArgumentException("LongBuffer is not direct");
         }
     }
 
     public static void checkDirect(FloatBuffer buf) {
-        if (LWJGLUtil.CHECKS && !buf.isDirect()) {
+        if (LWJGLUtil.CHECKS && (buf == null || !buf.isDirect())) {
             throw new IllegalArgumentException("FloatBuffer is not direct");
         }
     }
 
     public static void checkDirect(DoubleBuffer buf) {
-        if (LWJGLUtil.CHECKS && !buf.isDirect()) {
+        if (LWJGLUtil.CHECKS && (buf == null || !buf.isDirect())) {
             throw new IllegalArgumentException("DoubleBuffer is not direct");
         }
     }
 
     public static void checkDirect(PointerBuffer buf) {
-        // NO-OP, PointerBuffer is always direct.
+        if (LWJGLUtil.CHECKS && buf == null) {
+            throw new IllegalArgumentException("PointerBuffer is null");
+        }
     }
 
     public static void checkArray(Object[] array) {
@@ -180,7 +185,7 @@ public class BufferChecks {
      * @throws IllegalArgumentException
      */
     public static void checkBufferSize(Buffer buf, int size) {
-        if (LWJGLUtil.CHECKS && buf.remaining() < size) {
+        if (LWJGLUtil.CHECKS && (buf == null || buf.remaining() < size)) {
             throwBufferSizeException(buf, size);
         }
     }
@@ -194,6 +199,9 @@ public class BufferChecks {
      * @return the buffer position in bytes
      */
     public static int checkBuffer(final Buffer buffer, final int size) {
+        if (buffer == null) {
+            throw new IllegalArgumentException("Buffer is null");
+        }
         final int posShift;
         if (buffer instanceof ByteBuffer) {
             BufferChecks.checkBuffer((ByteBuffer) buffer, size);
@@ -206,13 +214,13 @@ public class BufferChecks {
             posShift = 2;
         } else if (buffer instanceof LongBuffer) {
             BufferChecks.checkBuffer((LongBuffer) buffer, size);
-            posShift = 4;
+            posShift = 3;
         } else if (buffer instanceof FloatBuffer) {
             BufferChecks.checkBuffer((FloatBuffer) buffer, size);
             posShift = 2;
         } else if (buffer instanceof DoubleBuffer) {
             BufferChecks.checkBuffer((DoubleBuffer) buffer, size);
-            posShift = 4;
+            posShift = 3;
         } else throw new IllegalArgumentException("Unsupported Buffer type specified: " + buffer.getClass());
 
         return buffer.position() << posShift;

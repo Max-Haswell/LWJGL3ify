@@ -30,28 +30,37 @@ public class Lwjgl3ifyRelauncherTweaker implements ITweaker {
         }
     }
 
-    private void injectMyCoremod() {
+    private synchronized void injectMyCoremod() {
         if (coremodInjected) {
             return;
         }
         try {
-            URL mySrc = Lwjgl3ifyRelauncherTweaker.class.getProtectionDomain()
-                .getCodeSource()
-                .getLocation();
-            while (mySrc.getProtocol()
-                .equals("jar")) {
-                final String all = mySrc.toString();
-                mySrc = new URL(all.substring("jar:".length(), all.lastIndexOf('!')));
+            URL mySrc = null;
+            if (Lwjgl3ifyRelauncherTweaker.class.getProtectionDomain() != null
+                && Lwjgl3ifyRelauncherTweaker.class.getProtectionDomain()
+                    .getCodeSource() != null) {
+                mySrc = Lwjgl3ifyRelauncherTweaker.class.getProtectionDomain()
+                    .getCodeSource()
+                    .getLocation();
+            }
+            if (mySrc != null) {
+                while ("jar".equalsIgnoreCase(mySrc.getProtocol())) {
+                    final String all = mySrc.toString();
+                    final int bangIdx = all.lastIndexOf('!');
+                    if (bangIdx <= "jar:".length()) {
+                        break;
+                    }
+                    mySrc = new URL(all.substring("jar:".length(), bangIdx));
+                }
             }
             File myFile = new File(".");
-            if (mySrc.getProtocol()
-                .equals("file")) {
+            if (mySrc != null && "file".equalsIgnoreCase(mySrc.getProtocol())) {
                 myFile = Paths.get(mySrc.toURI())
                     .toFile();
             }
             final String coreModName = myFile.getName();
-            boolean isReparseable = !System.getProperty("java.class.path")
-                .contains(coreModName);
+            final String classPathProp = System.getProperty("java.class.path", "");
+            boolean isReparseable = coreModName != null && !coreModName.isEmpty() && !classPathProp.contains(coreModName);
             FMLRelaunchLog.log.getLogger()
                 .info("Lwjgl3ify reparseable status: {} (name: {})", isReparseable, coreModName);
             // If this tweaker is loaded, FML skips loading the coremod by default.
@@ -92,7 +101,7 @@ public class Lwjgl3ifyRelauncherTweaker implements ITweaker {
     @Override
     public void acceptOptions(List<String> args, File gameDir, File assetsDir, String profile) {
         if (Launch.blackboard.get("lwjgl3ify:rfb-booted") != Boolean.TRUE) {
-            if (FMLLaunchHandler.side()
+            if (FMLLaunchHandler.side() != null && FMLLaunchHandler.side()
                 .isServer()) {
                 LogManager.getLogger()
                     .fatal(
@@ -102,7 +111,7 @@ public class Lwjgl3ifyRelauncherTweaker implements ITweaker {
             }
             // Not launched via RFB, transfer control to the relauncher.
             try {
-                new Relauncher(args.toArray(new String[0]), profile).run();
+                new Relauncher(args != null ? args.toArray(new String[0]) : new String[0], profile).run();
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }

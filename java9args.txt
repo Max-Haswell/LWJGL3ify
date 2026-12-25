@@ -2,6 +2,8 @@
 -Djava.system.class.loader=com.gtnewhorizons.retrofuturabootstrap.RfbSystemClassLoader
 --enable-native-access
 ALL-UNNAMED
+--sun-misc-unsafe-memory-access=allow
+--enable-final-field-mutation=ALL-UNNAMED
 --add-opens
 java.base/java.io=ALL-UNNAMED
 --add-opens
@@ -25,6 +27,8 @@ java.base/java.nio.file=ALL-UNNAMED
 --add-opens
 java.base/java.nio=ALL-UNNAMED
 --add-opens
+java.base/java.security=ALL-UNNAMED
+--add-opens
 java.base/java.text=ALL-UNNAMED
 --add-opens
 java.base/java.time.chrono=ALL-UNNAMED
@@ -41,6 +45,8 @@ java.base/java.util.concurrent.atomic=ALL-UNNAMED
 --add-opens
 java.base/java.util.concurrent.locks=ALL-UNNAMED
 --add-opens
+java.base/java.util.concurrent=ALL-UNNAMED
+--add-opens
 java.base/java.util.jar=ALL-UNNAMED
 --add-opens
 java.base/java.util.zip=ALL-UNNAMED
@@ -56,6 +62,10 @@ java.base/jdk.internal.ref=ALL-UNNAMED
 java.base/jdk.internal.reflect=ALL-UNNAMED
 --add-opens
 java.base/sun.nio.ch=ALL-UNNAMED
+--add-opens
+java.base/sun.security.ssl=ALL-UNNAMED
+--add-opens
+java.base/sun.util.calendar=ALL-UNNAMED
 --add-opens
 java.desktop/com.sun.imageio.plugins.png=ALL-UNNAMED
 --add-opens

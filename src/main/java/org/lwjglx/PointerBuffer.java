@@ -17,27 +17,35 @@ package org.lwjglx;
 
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Objects;
 
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
 
 public class PointerBuffer extends org.lwjgl.PointerBuffer {
 
     private static final Field containerAccess;
 
     static {
-        Class<org.lwjgl.PointerBuffer> pbClass = org.lwjgl.PointerBuffer.class;
+        Field field = null;
         try {
-            containerAccess = pbClass.getDeclaredField("container");
-        } catch (NoSuchFieldException e) {
-            throw new RuntimeException(e);
+            field = org.lwjgl.PointerBuffer.class.getDeclaredField("container");
+            field.setAccessible(true);
+        } catch (NoSuchFieldException | RuntimeException e) {
+            field = null;
         }
+        containerAccess = field;
     }
 
-    private static ByteBuffer getContainer(org.lwjgl.PointerBuffer buffer) {
+    private static @Nullable ByteBuffer getContainer(org.lwjgl.PointerBuffer buffer) {
+        if (buffer == null || containerAccess == null) {
+            return null;
+        }
         try {
             return (ByteBuffer) containerAccess.get(buffer);
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException(e);
+        } catch (IllegalAccessException | RuntimeException e) {
+            return null;
         }
     }
 
@@ -47,17 +55,17 @@ public class PointerBuffer extends org.lwjgl.PointerBuffer {
     }
 
     protected PointerBuffer(org.lwjgl.PointerBuffer ver3) {
-        super(ver3.address(), getContainer(ver3), ver3.position(), ver3.position(), ver3.limit(), ver3.capacity());
+        super(ver3.address0(), getContainer(ver3), -1, ver3.position(), ver3.limit(), ver3.capacity());
     }
 
     public PointerBuffer(ByteBuffer buffer) {
         this(
-            org.lwjgl.system.MemoryUtil.memAddress(buffer),
+            MemoryUtil.memAddress0(Objects.requireNonNull(buffer, "buffer")),
             buffer,
-            0,
-            buffer.position(),
-            buffer.limit(),
-            buffer.capacity());
+            -1,
+            buffer.position() / POINTER_SIZE,
+            buffer.limit() / POINTER_SIZE,
+            buffer.capacity() / POINTER_SIZE);
     }
 
     /**
@@ -74,7 +82,11 @@ public class PointerBuffer extends org.lwjgl.PointerBuffer {
      * @throws IllegalArgumentException If the {@code capacity} is a negative integer
      */
     public static PointerBuffer allocateDirect(int capacity) {
-        return new PointerBuffer(org.lwjgl.PointerBuffer.allocateDirect(capacity));
+        if (capacity < 0) {
+            throw new IllegalArgumentException("capacity must be non-negative: " + capacity);
+        }
+        final ByteBuffer source = ByteBuffer.allocateDirect(capacity * POINTER_SIZE).order(ByteOrder.nativeOrder());
+        return new PointerBuffer(source);
     }
 
     /**
@@ -84,7 +96,10 @@ public class PointerBuffer extends org.lwjgl.PointerBuffer {
      * @param capacity the buffer capacity, in number of pointers
      */
     public static PointerBuffer create(long address, int capacity) {
-        return new PointerBuffer(org.lwjgl.PointerBuffer.create(address, capacity));
+        if (capacity < 0) {
+            throw new IllegalArgumentException("capacity must be non-negative: " + capacity);
+        }
+        return new PointerBuffer(address, null, -1, 0, capacity, capacity);
     }
 
     /**
@@ -93,7 +108,7 @@ public class PointerBuffer extends org.lwjgl.PointerBuffer {
      * @param source the source buffer
      */
     public static PointerBuffer create(ByteBuffer source) {
-        return new PointerBuffer(org.lwjgl.PointerBuffer.create(source));
+        return new PointerBuffer(source);
     }
 
     public static int getPointerSize() {

@@ -1,5 +1,6 @@
 package me.eigenraven.lwjgl3ify.relauncherstub;
 
+import java.awt.GraphicsEnvironment;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 
@@ -59,15 +60,22 @@ public class RelauncherStubMain {
         try {
             new RelauncherStubMain().run(args);
         } catch (Throwable e) {
+            e.printStackTrace(System.err);
             final StringWriter traceWriter = new StringWriter();
             e.printStackTrace(new PrintWriter(traceWriter));
-            SwingUtilities.invokeAndWait(() -> {
-                JOptionPane.showMessageDialog(
-                    null,
-                    e.toString() + "\n" + traceWriter.toString(),
-                    "Relauncher crash",
-                    JOptionPane.ERROR_MESSAGE);
-            });
+            if (!GraphicsEnvironment.isHeadless()) {
+                try {
+                    SwingUtilities.invokeAndWait(() -> {
+                        JOptionPane.showMessageDialog(
+                            null,
+                            e.toString() + "\n" + traceWriter.toString(),
+                            "Relauncher crash",
+                            JOptionPane.ERROR_MESSAGE);
+                    });
+                } catch (Throwable ignored) {
+                    // already printed to stderr
+                }
+            }
         }
     }
 }

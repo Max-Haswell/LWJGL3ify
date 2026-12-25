@@ -92,6 +92,16 @@ public final class ContextGL implements Context {
     }
 
     public synchronized void destroy() {
+        Display.glContextMutex.lock();
+        try {
+            if (sdlContext != NULL && SDLVideo.SDL_GL_GetCurrentContext() == sdlContext) {
+                GL.setCapabilities(null);
+                SDLVideo.SDL_GL_MakeCurrent(sdlWindow, NULL);
+            }
+            glCaps = null;
+        } finally {
+            Display.glContextMutex.unlock();
+        }
         if (shared && sdlWindow != NULL) {
             MainThreadExec.runOnMainThread(() -> {
                 if (sdlContext != NULL) {

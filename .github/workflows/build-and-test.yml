@@ -1,13 +1,60 @@
-
 name: Build and test
 
 on:
-  pull_request:
-    branches: [ master, main ]
   push:
-    branches: [ master, main ]
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
-    uses: GTNewHorizons/GTNH-Actions-Workflows/.github/workflows/build-and-test.yml@master
-    secrets: inherit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: 0.0.0-ci.${{ github.run_number }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: recursive
+
+      - name: Set up JDK 27
+        uses: actions/setup-java@v5
+        with:
+          java-version: '27'
+          distribution: 'zulu'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          validate-wrappers: true
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Prepare CI workspace
+        run: ./gradlew --build-cache --stacktrace setupCIWorkspace
+
+      - name: Build and test on Java 27
+        run: ./gradlew --build-cache --stacktrace assemble build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: lwjgl3ify-java27-${{ github.sha }}
+          path: |
+            ./build/libs/*.jar
+            ./build/libs/*.json
+            ./build/distributions/*.zip
+          if-no-files-found: error
+          retention-days: 14

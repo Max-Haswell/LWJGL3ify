@@ -19,9 +19,12 @@ plugins {
 
 val taskGroup = "lwjgl3ify"
 
+val veryNewJavaToolchainSpec: JavaToolchainSpec.() -> Unit = {
+    languageVersion = JavaLanguageVersion.of(27)
+}
+
 val newJavaToolchainSpec: JavaToolchainSpec.() -> Unit = {
-    vendor = JvmVendorSpec.AZUL
-    languageVersion = JavaLanguageVersion.of(17)
+    languageVersion = JavaLanguageVersion.of(27)
 }
 
 val addOpens = listOf(
@@ -36,6 +39,7 @@ val addOpens = listOf(
     "java.base/java.nio.charset=ALL-UNNAMED",
     "java.base/java.nio.file=ALL-UNNAMED",
     "java.base/java.nio=ALL-UNNAMED",
+    "java.base/java.security=ALL-UNNAMED",
     "java.base/java.text=ALL-UNNAMED",
     "java.base/java.time.chrono=ALL-UNNAMED",
     "java.base/java.time.format=ALL-UNNAMED",
@@ -44,6 +48,7 @@ val addOpens = listOf(
     "java.base/java.time=ALL-UNNAMED",
     "java.base/java.util.concurrent.atomic=ALL-UNNAMED",
     "java.base/java.util.concurrent.locks=ALL-UNNAMED",
+    "java.base/java.util.concurrent=ALL-UNNAMED",
     "java.base/java.util.jar=ALL-UNNAMED",
     "java.base/java.util.zip=ALL-UNNAMED",
     "java.base/java.util=ALL-UNNAMED",
@@ -52,6 +57,8 @@ val addOpens = listOf(
     "java.base/jdk.internal.ref=ALL-UNNAMED",
     "java.base/jdk.internal.reflect=ALL-UNNAMED",
     "java.base/sun.nio.ch=ALL-UNNAMED",
+    "java.base/sun.security.ssl=ALL-UNNAMED",
+    "java.base/sun.util.calendar=ALL-UNNAMED",
     "java.desktop/com.sun.imageio.plugins.png=ALL-UNNAMED",
     "java.desktop/sun.awt.image=ALL-UNNAMED",
     "java.desktop/sun.awt=ALL-UNNAMED",
@@ -65,7 +72,9 @@ val extraJavaArgs = mutableListOf(
     "-Dfile.encoding=UTF-8",
     "-Djava.system.class.loader=com.gtnewhorizons.retrofuturabootstrap.RfbSystemClassLoader",
     "--enable-native-access",
-    "ALL-UNNAMED"
+    "ALL-UNNAMED",
+    "--sun-misc-unsafe-memory-access=allow",
+    "--enable-final-field-mutation=ALL-UNNAMED"
 )
 for (openSpec in addOpens) {
     extraJavaArgs += listOf("--add-opens", openSpec)
@@ -116,14 +125,21 @@ sourceSets {
     }
 }
 
-tasks.named<JavaCompile>(hotswapSet.compileJavaTaskName).configure {
-    javaCompiler = javaToolchains.compilerFor(newJavaToolchainSpec)
+tasks.named<JavaCompile>("compileJava").configure {
     sourceCompatibility = JavaVersion.VERSION_17.majorVersion
     targetCompatibility = JavaVersion.VERSION_17.majorVersion
+    options.release = 17
+}
+
+tasks.named<JavaCompile>(hotswapSet.compileJavaTaskName).configure {
+    javaCompiler = javaToolchains.compilerFor(veryNewJavaToolchainSpec)
+    sourceCompatibility = JavaVersion.VERSION_17.majorVersion
+    targetCompatibility = JavaVersion.VERSION_17.majorVersion
+    options.release = 17
 }
 
 tasks.named<JavaCompile>(relauncherStubSet.compileJavaTaskName).configure {
-    javaCompiler = javaToolchains.compilerFor(newJavaToolchainSpec)
+    javaCompiler = javaToolchains.compilerFor(veryNewJavaToolchainSpec)
     sourceCompatibility = JavaVersion.VERSION_17.majorVersion
     targetCompatibility = JavaVersion.VERSION_17.majorVersion
     options.release = 17
@@ -192,6 +208,8 @@ val forgePatchesJar = tasks.register<Jar>("forgePatchesJar") {
             mapOf(
                 "Class-Path" to libraryList.joinToString(" "),
                 "Add-Opens" to addOpens.stream().map{ it.split("=")[0]}.toList().joinToString(" "),
+                "Enable-Native-Access" to "ALL-UNNAMED",
+                "Enable-Final-Field-Mutation" to "ALL-UNNAMED",
                 "Main-Class" to "me.eigenraven.lwjgl3ify.rfb.entry.ServerMain"
             )
         )
@@ -299,9 +317,15 @@ abstract class VersionJsonTask : DefaultTask() {
     abstract val lwjgl3Json: RegularFileProperty
 }
 
-val gitLastCommitDate = providers.exec {
-    commandLine("git", "log", "-1", "--format=%aI", "HEAD")
-}.standardOutput.asText.get().trim()
+val gitLastCommitDate = try {
+    val result = providers.exec {
+        commandLine("git", "log", "-1", "--format=%aI", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+    result.ifEmpty { OffsetDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME) }
+} catch (_: Exception) {
+    OffsetDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+}
 
 val versionJsonFile = tasks.register<VersionJsonTask>("versionJson") {
     group = taskGroup
@@ -346,6 +370,7 @@ val versionJsonFile = tasks.register<VersionJsonTask>("versionJson") {
             filter(
                 ReplaceTokens::class, "tokens" to mapOf(
                     "version" to projVersion,
+                    "releaseTag" to (System.getenv("RELEASE_TAG")?.ifEmpty { null } ?: "v$projVersion"),
                     "patchesJarSize" to patchesJarSize.toString(),
                     "patchesJarHash" to patchesJarHash,
                     "jvmArgs" to jvmArgs,
@@ -417,11 +442,6 @@ runComparisonTool.configure {
     args(allArgs)
 }
 
-val veryNewJavaToolchainSpec: JavaToolchainSpec.() -> Unit = {
-    vendor = JvmVendorSpec.AZUL
-    languageVersion = JavaLanguageVersion.of(21)
-}
-
 val newJavaLauncher = javaToolchains.launcherFor(veryNewJavaToolchainSpec)
 
 for (jarTask in listOf(tasks.jar, tasks.shadowJar, forgePatchesJar, tasks.apiJar)) {
@@ -490,13 +510,25 @@ tasks.runObfServer {
     tweakClasses.set(listOf())
 }
 
-// Regular runClient/runServer tasks run in Java 17 in this project.
+// Regular runClient/runServer tasks run on Java 27 in this project.
 tasks.runClient17 { enabled = false }
 tasks.runClient21 { enabled = false }
 tasks.runClient25 { enabled = false }
 tasks.runServer17 { enabled = false }
 tasks.runServer21 { enabled = false }
 tasks.runServer25 { enabled = false }
+
+tasks.register("runClient27") {
+    group = taskGroup
+    description = "Runs the deobfuscated client on Java 27 (alias for runClient)"
+    dependsOn(tasks.runClient)
+}
+
+tasks.register("runServer27") {
+    group = taskGroup
+    description = "Runs the deobfuscated dedicated server on Java 27 (alias for runServer)"
+    dependsOn(tasks.runServer)
+}
 
 tasks.jar {
     manifest.attributes.put("TweakClass", "me.eigenraven.lwjgl3ify.relauncher.Lwjgl3ifyRelauncherTweaker")

@@ -20,15 +20,19 @@ public class StbStitcher {
 
     // Returns size
     public static Pair<Integer, Integer> packRects(Stitcher.Holder[] holders) {
+        if (holders == null || holders.length == 0) {
+            return Pair.of(16, 16);
+        }
         ProgressManager.ProgressBar bar = ProgressManager.push("Stitch setup", (holders.length + 99) / 100);
         int holderSize = holders.length;
+        boolean popped = false;
 
         // Allocate memory for the rectangles and the context
         try (STBRPRect.Buffer rectBuf = STBRPRect.malloc(holderSize); STBRPContext ctx = STBRPContext.malloc();) {
 
             // Initialize the rectangles that we'll be using in the calculation
             // While that's happening, sum up the area needed to fit all of the images
-            int sqSize = 0;
+            long sqSize = 0L;
             int maxW = 16, maxH = 16;
             for (int j = 0; j < holderSize; ++j) {
                 Stitcher.Holder holder = holders[j];
@@ -45,20 +49,24 @@ public class StbStitcher {
                 rectBuf.get(j)
                     .set(j, width, height, 0, 0, false);
 
-                sqSize += width * height;
+                sqSize += (long) width * (long) height;
                 maxW = Math.max(maxW, width);
                 maxH = Math.max(maxH, height);
             }
 
             maxW = MathHelper.roundUpToPowerOfTwo(maxW);
             maxH = MathHelper.roundUpToPowerOfTwo(maxH);
-            final int guessedSqSide = MathHelper.roundUpToPowerOfTwo((int) Math.ceil(Math.sqrt(sqSize)));
+            long sideEst = (long) Math.ceil(Math.sqrt((double) sqSize));
+            int guessedSqSide = MathHelper.roundUpToPowerOfTwo((int) Math.min(65536L, Math.max(16L, sideEst)));
             int atlasWidth = Math.max(guessedSqSide, maxW * 2);
             int atlasHeight = Math.max(guessedSqSide, maxH * 2);
 
             // Internal node structure needed for STB
             boolean doubleX = true;
             for (int retries = 0; retries < 10; retries++) {
+                if (atlasWidth <= 0 || atlasHeight <= 0 || atlasWidth > 65536 || atlasHeight > 65536) {
+                    break;
+                }
                 try (STBRPNode.Buffer nodes = STBRPNode.malloc(atlasWidth + 32)) {
                     // Initialize the rect packer
                     STBRectPack.stbrp_init_target(ctx, atlasWidth, atlasHeight, nodes);
@@ -100,12 +108,17 @@ public class StbStitcher {
                     }
 
                     ProgressManager.pop(bar);
+                    popped = true;
 
                     return Pair.of(atlasWidth, atlasHeight);
                 }
             }
             throw new IllegalStateException(
                 "Could not fit all sprites into an atlas of size " + atlasWidth + "x" + atlasHeight);
+        } finally {
+            if (!popped) {
+                ProgressManager.pop(bar);
+            }
         }
     }
 }

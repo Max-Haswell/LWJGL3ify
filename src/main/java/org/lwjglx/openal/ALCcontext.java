@@ -37,7 +37,7 @@ public final class ALCcontext {
     final long context;
 
     /** Whether this context is valid */
-    private boolean valid;
+    private volatile boolean valid;
 
     /**
      * Creates a new instance of ALCcontext
@@ -46,17 +46,23 @@ public final class ALCcontext {
      */
     ALCcontext(long context) {
         this.context = context;
-        this.valid = true;
+        this.valid = context != 0L;
     }
 
-    /*
-     * @see java.lang.Object#equals(java.lang.Object)
-     */
-    public boolean equals(Object context) {
-        if (context instanceof ALCcontext) {
-            return ((ALCcontext) context).context == this.context;
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
         }
-        return super.equals(context);
+        if (other instanceof ALCcontext) {
+            return ((ALCcontext) other).context == this.context;
+        }
+        return false;
+    }
+
+    @Override
+    public int hashCode() {
+        return Long.hashCode(this.context);
     }
 
     /**

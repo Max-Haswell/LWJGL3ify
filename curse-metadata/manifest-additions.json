@@ -1,6 +1,6 @@
 {
   "minecraft": {
-    "javaVersion": 25,
+    "javaVersion": 27,
     "patches": [
       "patches/org.lwjgl3.json",
       "patches/net.minecraft.json",

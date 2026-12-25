@@ -10,19 +10,24 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import me.eigenraven.lwjgl3ify.Lwjgl3ify;
+
 @Mixin(TextureAtlasSprite.class)
 public class MixinTextureAtlasSprite {
 
     @Inject(method = "loadSprite", at = @At("TAIL"))
     void cleanupAfterLoadSprite(BufferedImage[] frames, AnimationMetadataSection aniData, boolean anisotropicFiltering,
         CallbackInfo info) {
+        if (frames == null) {
+            return;
+        }
         for (BufferedImage img : frames) {
             // Close any NativeBackedImage instances
             if (img instanceof AutoCloseable) {
                 try {
                     ((AutoCloseable) img).close();
-                } catch (Exception e) {
-                    e.printStackTrace();
+                } catch (Throwable e) {
+                    Lwjgl3ify.LOG.error("Failed to close native-backed texture image", e);
                 }
             }
         }

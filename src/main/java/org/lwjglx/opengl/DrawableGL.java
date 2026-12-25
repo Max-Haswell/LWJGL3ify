@@ -75,16 +75,33 @@ public class DrawableGL implements DrawableLWJGL {
             return MainThreadExec.runOnMainThread(() -> {
                 long prevCtx = SDL_GL_GetCurrentContext();
                 long prevWin = SDL_GL_GetCurrentWindow();
-                Sys.checkSdl(SDL_GL_MakeCurrent(Display.sdlHiddenWindow, Display.sdlCloneableGlContext));
-                long newWin = Sys.checkSdl(
-                    SDL_CreateWindow(
-                        "lwjgl3ify-sharedContext-" + Display.sdlMainGlContext,
-                        1,
-                        1,
-                        SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN));
-                long newCtx = Sys.checkSdl(SDL_GL_CreateContext(newWin));
-                Sys.checkSdl(SDL_GL_MakeCurrent(prevWin, prevCtx));
-                return new ContextGL(newWin, newCtx, true);
+                long newWin = 0L;
+                long newCtx = 0L;
+                try {
+                    Sys.checkSdl(SDL_GL_MakeCurrent(Display.sdlHiddenWindow, Display.sdlCloneableGlContext));
+                    newWin = Sys.checkSdl(
+                        SDL_CreateWindow(
+                            "lwjgl3ify-sharedContext-" + Display.sdlMainGlContext,
+                            1,
+                            1,
+                            SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN));
+                    newCtx = Sys.checkSdl(SDL_GL_CreateContext(newWin));
+                    return new ContextGL(newWin, newCtx, true);
+                } catch (Throwable t) {
+                    if (newCtx != 0L) {
+                        SDL_GL_DestroyContext(newCtx);
+                    }
+                    if (newWin != 0L) {
+                        SDL_DestroyWindow(newWin);
+                    }
+                    throw t;
+                } finally {
+                    if (prevWin != 0L && prevCtx != 0L) {
+                        SDL_GL_MakeCurrent(prevWin, prevCtx);
+                    } else {
+                        SDL_GL_MakeCurrent(0L, 0L);
+                    }
+                }
             });
         }
     }
@@ -159,6 +176,7 @@ public class DrawableGL implements DrawableLWJGL {
     @Override
     public long getSdlWindowId() {
         synchronized (GlobalLock.lock) {
+            checkDestroyed();
             return context.sdlWindow;
         }
     }

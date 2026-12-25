@@ -77,13 +77,11 @@ public class WaveData {
      * @return WaveData containing data, or null if a failure occured
      */
     public static WaveData create(URL path) {
-        try {
-            // due to an issue with AudioSystem.getAudioInputStream
-            // and mixing unsigned and signed code
-            // we will use the reader directly
-            return create(AudioSystem.getAudioInputStream(path));
-            // WaveFileReader wfr = new WaveFileReader();
-            // return create(wfr.getAudioInputStream(new BufferedInputStream(path.openStream())));
+        if (path == null) {
+            return null;
+        }
+        try (AudioInputStream ais = AudioSystem.getAudioInputStream(path)) {
+            return create(ais);
         } catch (Exception e) {
             org.lwjglx.LWJGLUtil.log("Unable to create from: " + path + ", " + e.getMessage());
             return null;
@@ -97,10 +95,18 @@ public class WaveData {
      * @return WaveData containing data, or null if a failure occured
      */
     public static WaveData create(String path) {
-        return create(
-            Thread.currentThread()
-                .getContextClassLoader()
-                .getResource(path));
+        if (path == null) {
+            return null;
+        }
+        ClassLoader cl = Thread.currentThread()
+            .getContextClassLoader();
+        if (cl == null) {
+            cl = WaveData.class.getClassLoader();
+        }
+        if (cl == null) {
+            return null;
+        }
+        return create(cl.getResource(path));
     }
 
     /**
@@ -110,8 +116,11 @@ public class WaveData {
      * @return WaveData containing data, or null if a failure occured
      */
     public static WaveData create(InputStream is) {
-        try {
-            return create(AudioSystem.getAudioInputStream(is));
+        if (is == null) {
+            return null;
+        }
+        try (AudioInputStream ais = AudioSystem.getAudioInputStream(is)) {
+            return create(ais);
         } catch (Exception e) {
             org.lwjglx.LWJGLUtil.log("Unable to create from inputstream, " + e.getMessage());
             return null;
@@ -125,8 +134,12 @@ public class WaveData {
      * @return WaveData containing data, or null if a failure occured
      */
     public static WaveData create(byte[] buffer) {
-        try {
-            return create(AudioSystem.getAudioInputStream(new BufferedInputStream(new ByteArrayInputStream(buffer))));
+        if (buffer == null || buffer.length == 0) {
+            return null;
+        }
+        try (AudioInputStream ais = AudioSystem
+            .getAudioInputStream(new BufferedInputStream(new ByteArrayInputStream(buffer)))) {
+            return create(ais);
         } catch (Exception e) {
             org.lwjglx.LWJGLUtil.log("Unable to create from byte array, " + e.getMessage());
             return null;
@@ -141,14 +154,24 @@ public class WaveData {
      * @return WaveData containing data, or null if a failure occured
      */
     public static WaveData create(ByteBuffer buffer) {
+        if (buffer == null) {
+            return null;
+        }
         try {
-            byte[] bytes = null;
-
-            if (buffer.hasArray()) {
-                bytes = buffer.array();
+            ByteBuffer dup = buffer.duplicate();
+            byte[] bytes;
+            if (dup.hasArray()) {
+                int offset = dup.arrayOffset() + dup.position();
+                int len = dup.remaining();
+                if (offset == 0 && len == dup.array().length) {
+                    bytes = dup.array();
+                } else {
+                    bytes = new byte[len];
+                    System.arraycopy(dup.array(), offset, bytes, 0, len);
+                }
             } else {
-                bytes = new byte[buffer.capacity()];
-                buffer.get(bytes);
+                bytes = new byte[dup.remaining()];
+                dup.get(bytes);
             }
             return create(bytes);
         } catch (Exception e) {
@@ -164,64 +187,86 @@ public class WaveData {
      * @return WaveData containing data, or null if a failure occured
      */
     public static WaveData create(AudioInputStream ais) {
-        // get format of data
-        AudioFormat audioformat = ais.getFormat();
-
-        // get channels
-        int channels = 0;
-        if (audioformat.getChannels() == 1) {
-            if (audioformat.getSampleSizeInBits() == 8) {
-                channels = AL11.AL_FORMAT_MONO8;
-            } else if (audioformat.getSampleSizeInBits() == 16) {
-                channels = AL11.AL_FORMAT_MONO16;
-            } else {
-                assert false : "Illegal sample size";
-            }
-        } else if (audioformat.getChannels() == 2) {
-            if (audioformat.getSampleSizeInBits() == 8) {
-                channels = AL11.AL_FORMAT_STEREO8;
-            } else if (audioformat.getSampleSizeInBits() == 16) {
-                channels = AL11.AL_FORMAT_STEREO16;
-            } else {
-                assert false : "Illegal sample size";
-            }
-        } else {
-            assert false : "Only mono or stereo is supported";
-        }
-
-        // read data into buffer
-        ByteBuffer buffer = null;
-        try {
-            int available = ais.available();
-            if (available <= 0) {
-                available = ais.getFormat()
-                    .getChannels() * (int) ais.getFrameLength()
-                    * ais.getFormat()
-                        .getSampleSizeInBits()
-                    / 8;
-            }
-            byte[] buf = new byte[ais.available()];
-            int read = 0, total = 0;
-            while ((read = ais.read(buf, total, buf.length - total)) != -1 && total < buf.length) {
-                total += read;
-            }
-            buffer = convertAudioBytes(
-                buf,
-                audioformat.getSampleSizeInBits() == 16,
-                audioformat.isBigEndian() ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
-        } catch (IOException ioe) {
+        if (ais == null) {
             return null;
         }
-
-        // create our result
-        WaveData wavedata = new WaveData(buffer, channels, (int) audioformat.getSampleRate());
-
-        // close stream
         try {
-            ais.close();
-        } catch (IOException ioe) {}
+            // get format of data
+            AudioFormat audioformat = ais.getFormat();
+            if (audioformat == null) {
+                return null;
+            }
 
-        return wavedata;
+            // get channels
+            int channels = 0;
+            if (audioformat.getChannels() == 1) {
+                if (audioformat.getSampleSizeInBits() == 8) {
+                    channels = AL11.AL_FORMAT_MONO8;
+                } else if (audioformat.getSampleSizeInBits() == 16) {
+                    channels = AL11.AL_FORMAT_MONO16;
+                } else {
+                    return null;
+                }
+            } else if (audioformat.getChannels() == 2) {
+                if (audioformat.getSampleSizeInBits() == 8) {
+                    channels = AL11.AL_FORMAT_STEREO8;
+                } else if (audioformat.getSampleSizeInBits() == 16) {
+                    channels = AL11.AL_FORMAT_STEREO16;
+                } else {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+
+            // read data into buffer
+            ByteBuffer buffer;
+            try {
+                int available = ais.available();
+                if (available <= 0) {
+                    long frameLen = ais.getFrameLength();
+                    if (frameLen > 0) {
+                        long byteLen = frameLen * audioformat.getFrameSize();
+                        available = byteLen > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) byteLen;
+                    } else {
+                        available = 4096;
+                    }
+                }
+                byte[] buf = new byte[Math.max(0, available)];
+                int total = 0;
+                int read;
+                while (total < buf.length && (read = ais.read(buf, total, buf.length - total)) != -1) {
+                    if (read > 0) {
+                        total += read;
+                    }
+                }
+                while (true) {
+                    int next = ais.read();
+                    if (next == -1) {
+                        break;
+                    }
+                    if (total == buf.length) {
+                        buf = java.util.Arrays.copyOf(buf, Math.max(1, buf.length * 2));
+                    }
+                    buf[total++] = (byte) next;
+                }
+                if (total != buf.length) {
+                    buf = java.util.Arrays.copyOf(buf, total);
+                }
+                buffer = convertAudioBytes(
+                    buf,
+                    audioformat.getSampleSizeInBits() == 16,
+                    audioformat.isBigEndian() ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
+            } catch (IOException ioe) {
+                return null;
+            }
+
+            return new WaveData(buffer, channels, (int) audioformat.getSampleRate());
+        } finally {
+            try {
+                ais.close();
+            } catch (IOException ignored) {}
+        }
     }
 
     private static ByteBuffer convertAudioBytes(byte[] audio_bytes, boolean two_bytes_data, ByteOrder order) {

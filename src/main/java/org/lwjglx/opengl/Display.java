@@ -75,20 +75,20 @@ public class Display {
 
     public static final ReentrantLock glContextMutex = new ReentrantLock();
 
-    private static boolean displayCreated = false;
-    private static boolean displayFocused = false;
-    private static boolean displayVisible = true;
-    private static boolean displayDirty = false;
-    private static boolean displayResizable = false;
-    private static boolean displayCloseRequested = false;
-    private static WindowedState displayWindowed = WindowedState.WINDOWED;
+    private static volatile boolean displayCreated = false;
+    private static volatile boolean displayFocused = false;
+    private static volatile boolean displayVisible = true;
+    private static volatile boolean displayDirty = false;
+    private static volatile boolean displayResizable = false;
+    private static volatile boolean displayCloseRequested = false;
+    private static volatile WindowedState displayWindowed = WindowedState.WINDOWED;
 
     private static DisplayMode mode = new DisplayMode(854, 480);
 
     private static int latestEventKey = 0;
 
-    private static int displayX = 0;
-    private static int displayY = 0;
+    private static volatile int displayX = 0;
+    private static volatile int displayY = 0;
 
     /** Whether the window is currently in the manual Windows borderless mode, only touched on the main thread. */
     private static boolean windowsBorderlessActive = false;
@@ -97,20 +97,20 @@ public class Display {
     private static int windowedY = 0;
     private static boolean windowedMaximized = false;
 
-    private static boolean displayResized = false;
-    private static int displayWidth = 1;
-    private static int displayHeight = 1;
-    private static int displayFramebufferWidth = 1;
-    private static int displayFramebufferHeight = 1;
+    private static volatile boolean displayResized = false;
+    private static volatile int displayWidth = 1;
+    private static volatile int displayHeight = 1;
+    private static volatile int displayFramebufferWidth = 1;
+    private static volatile int displayFramebufferHeight = 1;
 
-    private static boolean latestResized = false;
+    private static volatile boolean latestResized = false;
     private static boolean cancelNextChar = false;
     private static Keyboard.KeyEvent ingredientKeyEvent;
     private static ByteBuffer[] savedIcons;
     private static boolean lastAltIsRightAlt = false;
 
     public static volatile long sdlWindow, sdlHiddenWindow, sdlMainGlContext, sdlCloneableGlContext;
-    public static int sdlWindowId;
+    public static volatile int sdlWindowId;
 
     /**
      * Does the display have a GL context.
@@ -137,7 +137,7 @@ public class Display {
      * @throws org.lwjglx.LWJGLException
      */
     public static void create(PixelFormat pixelFormat, Drawable sharedDrawable) {
-        create(pixelFormat, (ContextAttribs) null, sharedDrawable.getSdlWindowId());
+        create(pixelFormat, (ContextAttribs) null, sharedDrawable != null ? sharedDrawable.getSdlWindowId() : NULL);
     }
 
     public static void create() {
@@ -266,43 +266,64 @@ public class Display {
                 if (sdlWindow == NULL) {
                     throw new RuntimeException("Could not create the Display window: " + SDL_GetError());
                 }
-                sdlWindowId = SDL_GetWindowID(sdlWindow);
+                try {
+                    sdlWindowId = SDL_GetWindowID(sdlWindow);
 
-                if (savedIcons != null) {
-                    setIcon(savedIcons);
-                    savedIcons = null;
-                }
-                Sys.checkSdl(SDL_ShowWindow(sdlWindow));
-
-                if (glCtxEnabled) {
-                    Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, NULL));
-                    sdlMainGlContext = SDL_GL_CreateContext(sdlWindow);
-                    if (sdlMainGlContext == NULL) {
-                        throw new RuntimeException("Could not create an OpenGL context: " + SDL_GetError());
+                    if (savedIcons != null) {
+                        setIcon(savedIcons);
+                        savedIcons = null;
                     }
+                    Sys.checkSdl(SDL_ShowWindow(sdlWindow));
 
-                    if (Config.OPENGL_SHARED_CONTEXT) {
-                        sdlHiddenWindow = SDL_CreateWindow(
-                            "lwjgl3ify-cloneableGlContext",
-                            1,
-                            1,
-                            SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-                        if (sdlHiddenWindow == NULL) {
-                            throw new RuntimeException(
-                                "Could not create the hidden Display window for sharing GL contexts: "
-                                    + SDL_GetError());
+                    if (glCtxEnabled) {
+                        Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, NULL));
+                        sdlMainGlContext = SDL_GL_CreateContext(sdlWindow);
+                        if (sdlMainGlContext == NULL) {
+                            throw new RuntimeException("Could not create an OpenGL context: " + SDL_GetError());
                         }
 
-                        sdlCloneableGlContext = SDL_GL_CreateContext(sdlHiddenWindow);
-                        if (sdlCloneableGlContext == NULL) {
-                            throw new RuntimeException(
-                                "Could not create a secondary OpenGL context: " + SDL_GetError());
-                        }
-                    }
+                        if (Config.OPENGL_SHARED_CONTEXT) {
+                            sdlHiddenWindow = SDL_CreateWindow(
+                                "lwjgl3ify-cloneableGlContext",
+                                1,
+                                1,
+                                SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                            if (sdlHiddenWindow == NULL) {
+                                throw new RuntimeException(
+                                    "Could not create the hidden Display window for sharing GL contexts: "
+                                        + SDL_GetError());
+                            }
 
-                    Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext));
-                    Sys.checkSdl(nSDL_GL_LoadLibrary(NULL));
-                    Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, NULL));
+                            sdlCloneableGlContext = SDL_GL_CreateContext(sdlHiddenWindow);
+                            if (sdlCloneableGlContext == NULL) {
+                                throw new RuntimeException(
+                                    "Could not create a secondary OpenGL context: " + SDL_GetError());
+                            }
+                        }
+
+                        Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext));
+                        Sys.checkSdl(nSDL_GL_LoadLibrary(NULL));
+                        Sys.checkSdl(SDL_GL_MakeCurrent(sdlWindow, NULL));
+                    }
+                } catch (Throwable t) {
+                    if (sdlCloneableGlContext != NULL) {
+                        SDL_GL_DestroyContext(sdlCloneableGlContext);
+                        sdlCloneableGlContext = NULL;
+                    }
+                    if (sdlHiddenWindow != NULL) {
+                        SDL_DestroyWindow(sdlHiddenWindow);
+                        sdlHiddenWindow = NULL;
+                    }
+                    if (sdlMainGlContext != NULL) {
+                        SDL_GL_DestroyContext(sdlMainGlContext);
+                        sdlMainGlContext = NULL;
+                    }
+                    if (sdlWindow != NULL) {
+                        SDL_DestroyWindow(sdlWindow);
+                        sdlWindow = NULL;
+                        sdlWindowId = 0;
+                    }
+                    throw t;
                 }
 
                 DisplayEvents.firePostWindowCreate(
@@ -380,19 +401,20 @@ public class Display {
     }
 
     public static boolean isActive() {
-        return displayFocused;
+        return displayCreated && displayFocused;
     }
 
     public static boolean isVisible() {
-        return displayVisible;
+        return !displayCreated || displayVisible;
     }
 
     public static void setLocation(int new_x, int new_y) {
+        if (sdlWindow == NULL) return;
         Sys.checkSdl(SDL_SetWindowPosition(sdlWindow, new_x, new_y));
     }
 
     public static void setVSyncEnabled(boolean sync) {
-        if (!hasGLContext) return;
+        if (!hasGLContext || sdlWindow == NULL) return;
         Sys.checkSdl(SDL_GL_SetSwapInterval(sync ? 1 : 0));
     }
 
@@ -455,11 +477,14 @@ public class Display {
     }
 
     public static void swapBuffers() {
-        if (!hasGLContext) return;
+        if (!hasGLContext || sdlWindow == NULL) return;
         Sys.checkSdl(SDL_GL_SwapWindow(sdlWindow));
     }
 
     public static void destroy() {
+        if (!displayCreated && sdlWindow == NULL) {
+            return;
+        }
         if (Config.DEBUG_PRINT_WINDOW_EVENTS) {
             Lwjgl3ify.LOG.info("[DEBUG-WINDOW] window-destroy");
         }
@@ -472,6 +497,12 @@ public class Display {
                 GL.destroy();
             } catch (Throwable t) {/* no-op */}
         }
+        try {
+            Mouse.destroy();
+        } catch (Throwable t) {/* no-op */}
+        try {
+            Keyboard.destroy();
+        } catch (Throwable t) {/* no-op */}
         MainThreadExec.runOnMainThread(() -> {
             if (glCtxEnabled) {
                 if (sdlCloneableGlContext != NULL) {
@@ -492,9 +523,19 @@ public class Display {
                 sdlWindow = NULL;
                 sdlWindowId = 0;
             }
+            windowsBorderlessActive = false;
         });
 
+        drawable = null;
+        Keyboard.sdlKeyPressedArray = null;
         displayCreated = false;
+        displayFocused = false;
+        displayVisible = true;
+        displayDirty = false;
+        displayCloseRequested = false;
+        displayResized = false;
+        latestResized = false;
+        displayWindowed = WindowedState.WINDOWED;
     }
 
     /**
@@ -539,15 +580,18 @@ public class Display {
         return MainThreadExec.runOnMainThread(() -> {
             int monitor = Sys.checkSdl(SDL_GetPrimaryDisplay());
             final PointerBuffer modes = Sys.checkSdl(SDL_GetFullscreenDisplayModes(monitor));
-            DisplayMode[] displayModes = new DisplayMode[modes.remaining()];
-            for (int i = 0; i < displayModes.length; i++) {
-                final SDL_DisplayMode reader = new SDL_DisplayMode(modes.getByteBuffer(i, SDL_DisplayMode.SIZEOF));
-                final int bpp = Sys.checkSdl(SDL_GetPixelFormatDetails(reader.format()))
-                    .bits_per_pixel();
-                displayModes[i] = new DisplayMode(reader.w(), reader.h(), bpp, Math.round(reader.refresh_rate()));
+            try {
+                DisplayMode[] displayModes = new DisplayMode[modes.remaining()];
+                for (int i = 0; i < displayModes.length; i++) {
+                    final SDL_DisplayMode reader = new SDL_DisplayMode(modes.getByteBuffer(i, SDL_DisplayMode.SIZEOF));
+                    final int bpp = Sys.checkSdl(SDL_GetPixelFormatDetails(reader.format()))
+                        .bits_per_pixel();
+                    displayModes[i] = new DisplayMode(reader.w(), reader.h(), bpp, Math.round(reader.refresh_rate()));
+                }
+                return displayModes;
+            } finally {
+                modes.free();
             }
-            modes.free();
-            return displayModes;
         });
     }
 
@@ -592,9 +636,10 @@ public class Display {
     }
 
     public static synchronized void setTitle(String title) {
-        windowTitle = title;
-        if (isCreated()) {
-            MainThreadExec.runOnMainThread(() -> { Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, title)); });
+        windowTitle = title != null ? title : "";
+        final String actualTitle = windowTitle;
+        if (isCreated() && sdlWindow != NULL) {
+            MainThreadExec.runOnMainThread(() -> { Sys.checkSdl(SDL_SetWindowTitle(sdlWindow, actualTitle)); });
         }
     }
 
@@ -635,47 +680,88 @@ public class Display {
             return 0;
         }
         if (sdlWindow == NULL) {
-            savedIcons = new ByteBuffer[icons.length];
+            java.util.List<ByteBuffer> copied = new java.util.ArrayList<>(icons.length);
             for (int i = 0; i < icons.length; i++) {
                 final ByteBuffer icon = icons[i];
-                savedIcons[i] = ByteBuffer.allocate(icon.remaining())
+                if (icon == null || icon.remaining() == 0) {
+                    continue;
+                }
+                final ByteBuffer copy = ByteBuffer.allocate(icon.remaining())
                     .order(ByteOrder.nativeOrder());
                 final int oldPos = icon.position();
-                savedIcons[i].put(icon);
+                copy.put(icon.duplicate());
                 icon.position(oldPos);
-                savedIcons[i].flip();
+                copy.flip();
+                copied.add(copy);
             }
-            return icons.length;
+            savedIcons = copied.toArray(new ByteBuffer[0]);
+            return savedIcons.length;
         }
 
         try (MemoryStack stack = stackPush()) {
             SDL_Surface iconSet = null;
-            ByteBuffer[] sortedIcons = Arrays.copyOf(icons, icons.length);
-            // Make sure to use the largest icon first
-            Arrays.sort(sortedIcons, Comparator.comparingInt(bb -> -bb.remaining()));
-            for (int icon = 0; icon < sortedIcons.length; icon++) {
-                final ByteBuffer iconRgba = sortedIcons[icon];
-                final int dimension = (int) Math.sqrt(iconRgba.remaining() / 4D);
-                if (dimension * dimension * 4 != iconRgba.remaining()) {
-                    throw new IllegalStateException(
-                        "Could not determine icon size from a buffer length of " + iconRgba.remaining());
+            SDL_Surface[] extraSurfaces = new SDL_Surface[icons.length];
+            int extraCount = 0;
+            try {
+                java.util.List<ByteBuffer> validIcons = new java.util.ArrayList<>(icons.length);
+                for (ByteBuffer bb : icons) {
+                    if (bb != null && bb.remaining() > 0) {
+                        validIcons.add(bb);
+                    }
                 }
-                final SDL_Surface iconSurface = Sys
-                    .checkSdl(SDL_CreateSurface(dimension, dimension, SDL_PIXELFORMAT_RGBA32));
-                Sys.checkSdl(SDL_LockSurface(iconSurface));
-                final ByteBuffer pixels = Objects.requireNonNull(iconSurface.pixels());
-                final int oldPos = iconRgba.position();
-                pixels.put(iconRgba);
-                iconRgba.position(oldPos);
-                SDL_UnlockSurface(iconSurface);
-                if (iconSet == null) {
-                    iconSet = iconSurface;
-                } else {
-                    SDL_AddSurfaceAlternateImage(iconSet, iconSurface);
+                if (validIcons.isEmpty()) {
+                    return 0;
+                }
+                ByteBuffer[] sortedIcons = validIcons.toArray(new ByteBuffer[0]);
+                // Make sure to use the largest icon first
+                Arrays.sort(sortedIcons, Comparator.comparingInt(bb -> -bb.remaining()));
+                for (int icon = 0; icon < sortedIcons.length; icon++) {
+                    final ByteBuffer iconRgba = sortedIcons[icon];
+                    final int dimension = (int) Math.sqrt(iconRgba.remaining() / 4D);
+                    if (dimension <= 0 || dimension * dimension * 4 != iconRgba.remaining()) {
+                        throw new IllegalStateException(
+                            "Could not determine icon size from a buffer length of " + iconRgba.remaining());
+                    }
+                    final SDL_Surface iconSurface = Sys
+                        .checkSdl(SDL_CreateSurface(dimension, dimension, SDL_PIXELFORMAT_RGBA32));
+                    if (iconSet == null) {
+                        iconSet = iconSurface;
+                    } else {
+                        extraSurfaces[extraCount++] = iconSurface;
+                    }
+                    Sys.checkSdl(SDL_LockSurface(iconSurface));
+                    try {
+                        final ByteBuffer pixels = Objects.requireNonNull(iconSurface.pixels());
+                        final int rowBytes = dimension * 4;
+                        final int pitch = iconSurface.pitch();
+                        final ByteBuffer dup = iconRgba.duplicate();
+                        if (pitch == rowBytes) {
+                            pixels.put(dup);
+                        } else {
+                            for (int y = 0; y < dimension; y++) {
+                                dup.limit(dup.position() + rowBytes);
+                                pixels.position(y * pitch);
+                                pixels.put(dup);
+                            }
+                        }
+                    } finally {
+                        SDL_UnlockSurface(iconSurface);
+                    }
+                }
+                for (int i = 0; i < extraCount; i++) {
+                    SDL_AddSurfaceAlternateImage(iconSet, extraSurfaces[i]);
+                }
+                SDL_SetWindowIcon(getWindow(), iconSet);
+            } finally {
+                for (int i = 0; i < extraCount; i++) {
+                    if (extraSurfaces[i] != null) {
+                        SDL_DestroySurface(extraSurfaces[i]);
+                    }
+                }
+                if (iconSet != null) {
+                    SDL_DestroySurface(iconSet);
                 }
             }
-            SDL_SetWindowIcon(getWindow(), iconSet);
-            SDL_DestroySurface(iconSet);
         }
         return icons.length;
     }
@@ -694,7 +780,7 @@ public class Display {
         setFullscreen(true);
     }
 
-    public static void setFullscreen(boolean fullscreen) {
+    public static synchronized void setFullscreen(boolean fullscreen) {
         displayWindowed = fullscreen ? WindowedState.fullscreen() : WindowedState.WINDOWED;
         if (sdlWindow != NULL) {
             DisplayEvents.firePreSwapchainInvalidatingChange(
@@ -705,10 +791,15 @@ public class Display {
 
     private static void doSetFullscreenLocked(boolean fullscreen) {
         MainThreadExec.runOnMainThread(() -> {
+            if (sdlWindow == NULL) {
+                return;
+            }
             if (Config.WINDOW_BORDERLESS_REPLACES_FULLSCREEN && Platform.get() == Platform.WINDOWS) {
                 setWindowsBorderless(fullscreen);
             } else {
-                SDL_SetWindowFullscreen(sdlWindow, fullscreen);
+                if (!SDL_SetWindowFullscreen(sdlWindow, fullscreen)) {
+                    Lwjgl3ify.LOG.warn("SDL_SetWindowFullscreen({}) failed: {}", fullscreen, SDL_GetError());
+                }
                 // restore original window size as dictated by the game
                 if (!fullscreen) {
                     SDL_SetWindowSize(sdlWindow, mode.getWidth(), mode.getHeight());
@@ -775,7 +866,7 @@ public class Display {
     }
 
     public static void releaseContext() {
-        if (!hasGLContext) return;
+        if (!hasGLContext || sdlWindow == NULL) return;
         glContextMutex.lock();
         try {
             SDL_GL_MakeCurrent(sdlWindow, NULL);
@@ -785,12 +876,12 @@ public class Display {
     }
 
     public static boolean isCurrent() {
-        if (!hasGLContext) return false;
+        if (!hasGLContext || sdlMainGlContext == NULL) return false;
         return SDL_GL_GetCurrentContext() == sdlMainGlContext;
     }
 
     public static void makeCurrent() {
-        if (!hasGLContext) return;
+        if (!hasGLContext || sdlWindow == NULL || sdlMainGlContext == NULL) return;
         glContextMutex.lock();
         try {
             SDL_GL_MakeCurrent(sdlWindow, sdlMainGlContext);

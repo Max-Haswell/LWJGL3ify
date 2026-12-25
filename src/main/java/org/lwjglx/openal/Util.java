@@ -36,8 +36,18 @@ public final class Util {
      * @param device Device for which to check ALC errors
      */
     public static void checkALCError(ALCdevice device) {
+        if (device == null || !device.isValid()) {
+            throw new OpenALException("Invalid device: " + device);
+        }
         int err = ALC10.alcGetError(device.device);
-        if (err != ALC10.ALC_NO_ERROR) throw new OpenALException(ALC10.alcGetString(AL.getDevice().device, err));
+        if (err != ALC10.ALC_NO_ERROR) {
+            ALCdevice queryDev = device;
+            if (queryDev == null && AL.getDevice() != null) {
+                queryDev = AL.getDevice();
+            }
+            String msg = queryDev != null ? ALC10.alcGetString(queryDev.device, err) : ("ALC error " + err);
+            throw new OpenALException(msg != null ? msg : ("ALC error " + err));
+        }
     }
 
     /**
@@ -54,7 +64,7 @@ public final class Util {
      * @param device ALCdevice to check the validity of
      */
     public static void checkALCValidDevice(ALCdevice device) {
-        if (!device.isValid()) {
+        if (device == null || !device.isValid()) {
             throw new OpenALException("Invalid device: " + device);
         }
     }
@@ -65,7 +75,7 @@ public final class Util {
      * @param context ALCcontext to check the validity of
      */
     public static void checkALCValidContext(ALCcontext context) {
-        if (!context.isValid()) {
+        if (context == null || !context.isValid()) {
             throw new OpenALException("Invalid context: " + context);
         }
     }

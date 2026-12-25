@@ -25,7 +25,9 @@ public class Mouse {
     private static IntBuffer coord_buffer = BufferUtils.createIntBuffer(32);
     private static ByteBuffer readBuffer = BufferUtils.createByteBuffer(32);
 
-    private static boolean grabbed = false;
+    private static final Object MOUSE_LOCK = new Object();
+
+    private static volatile boolean grabbed = false;
 
     private static int lastEventX = 0;
     private static int lastEventY = 0;
@@ -33,8 +35,8 @@ public class Mouse {
     private static int latestX = 0;
     private static int latestY = 0;
 
-    private static int x = 0;
-    private static int y = 0;
+    private static volatile int x = 0;
+    private static volatile int y = 0;
 
     private static int dx = 0, dy = 0, dwheel = 0;
     private static float dxFloat = 0, dyFloat = 0;
@@ -82,119 +84,69 @@ public class Mouse {
     static float dxAccum = 0.0f, dyAccum = 0.0f;
 
     public static void addMoveEvent(SDL_MouseMotionEvent event) {
-        if (ignoreNextMove > 0) {
-            ignoreNextMove--;
+        if (event == null) {
             return;
         }
-        float scale = Display.getPixelScaleFactor();
-        final float mouseX = event.x() * scale;
-        final float mouseY = event.y() * scale;
-        // convert from screen-space coordinates to framebuffer coordinates
-        dxFloat += event.xrel() * scale;
-        dyFloat -= event.yrel() * scale;
-        dxAccum += event.xrel() * scale;
-        dyAccum -= event.yrel() * scale;
-        final int wholeDx = Math.round(dxAccum), wholeDy = Math.round(dyAccum);
-        dxAccum -= wholeDx;
-        dyAccum -= wholeDy;
-        dx += wholeDx;
-        dy += wholeDy;
-        latestX = (int) mouseX;
-        latestY = Display.getHeight() - (int) mouseY;
-        if (ignoreNextDelta > 0) {
-            ignoreNextDelta--;
-            x = latestX;
-            y = latestY;
-            lastEventX = latestX;
-            lastEventY = latestY;
-            dx = 0;
-            dy = 0;
-            dxAccum = 0;
-            dyAccum = 0;
-            dxFloat = 0;
-            dyFloat = 0;
-        }
-
-        // Coalesce with the last unread motion event, so a burst of motion can't evict button events from the queue
-        if (queue.getEventCount() > 0) {
-            final int last = queue.getLastWrittenPos();
-            if (buttonEvents[last] == -1 && wheelEvents[last] == 0) {
-                lastEventX = latestX;
-                lastEventY = latestY;
-                xEvents[last] = latestX;
-                yEvents[last] = latestY;
-                nanoTimeEvents[last] = Sys.getNanoTime();
+        synchronized (MOUSE_LOCK) {
+            if (ignoreNextMove > 0) {
+                ignoreNextMove--;
                 return;
             }
-        }
+            float scale = Display.getPixelScaleFactor();
+            if (scale <= 0.0f) {
+                scale = 1.0f;
+            }
+            final float mouseX = event.x() * scale;
+            final float mouseY = event.y() * scale;
+            // convert from screen-space coordinates to framebuffer coordinates
+            dxFloat += event.xrel() * scale;
+            dyFloat -= event.yrel() * scale;
+            dxAccum += event.xrel() * scale;
+            dyAccum -= event.yrel() * scale;
+            final int wholeDx = Math.round(dxAccum), wholeDy = Math.round(dyAccum);
+            dxAccum -= wholeDx;
+            dyAccum -= wholeDy;
+            dx += wholeDx;
+            dy += wholeDy;
+            final int displayHeight = Display.getHeight();
+            latestX = (int) mouseX;
+            latestY = displayHeight > 0 ? displayHeight - (int) mouseY : (int) mouseY;
+            if (ignoreNextDelta > 0) {
+                ignoreNextDelta--;
+                x = latestX;
+                y = latestY;
+                lastEventX = latestX;
+                lastEventY = latestY;
+                dx = 0;
+                dy = 0;
+                dxAccum = 0;
+                dyAccum = 0;
+                dxFloat = 0;
+                dyFloat = 0;
+            }
 
-        lastxEvents[queue.getNextPos()] = lastEventX;
-        lastyEvents[queue.getNextPos()] = lastEventY;
-        lastEventX = latestX;
-        lastEventY = latestY;
+            // Coalesce with the last unread motion event, so a burst of motion can't evict button events from the queue
+            if (queue.getEventCount() > 0) {
+                final int last = queue.getLastWrittenPos();
+                if (buttonEvents[last] == -1 && wheelEvents[last] == 0) {
+                    lastEventX = latestX;
+                    lastEventY = latestY;
+                    xEvents[last] = latestX;
+                    yEvents[last] = latestY;
+                    nanoTimeEvents[last] = Sys.getNanoTime();
+                    return;
+                }
+            }
 
-        xEvents[queue.getNextPos()] = latestX;
-        yEvents[queue.getNextPos()] = latestY;
-
-        wheelEvents[queue.getNextPos()] = 0;
-
-        buttonEvents[queue.getNextPos()] = -1;
-        buttonEventStates[queue.getNextPos()] = false;
-
-        nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
-
-        queue.add();
-    }
-
-    public static void addButtonEvent(int button, boolean pressed) {
-        lastxEvents[queue.getNextPos()] = lastEventX;
-        lastyEvents[queue.getNextPos()] = lastEventY;
-        lastEventX = latestX;
-        lastEventY = latestY;
-
-        xEvents[queue.getNextPos()] = latestX;
-        yEvents[queue.getNextPos()] = latestY;
-
-        wheelEvents[queue.getNextPos()] = 0;
-
-        buttonEvents[queue.getNextPos()] = button;
-        buttonEventStates[queue.getNextPos()] = pressed;
-
-        nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
-
-        queue.add();
-    }
-
-    static double fractionalWheelPosition = 0.0;
-    // Used for our config screen for ease of access
-    public static double totalScrollAmount = 0.0;
-
-    public static void addWheelEvent(double delta) {
-        if (Config.INPUT_INVERT_WHEEL) {
-            delta = -delta;
-        }
-        delta *= Config.INPUT_SCROLL_SPEED;
-        if (Config.FORCE_DISCRETE_SCROLLING) {
-            delta = Math.signum(delta);
-        }
-
-        // Round instead of truncating toward zero, otherwise the first notch after a direction change is lost
-        // when hi-res sub-steps don't sum to exactly one notch (e.g. Logitech MagSpeed wheels)
-        final int lastWheel = (int) Math.round(fractionalWheelPosition);
-        fractionalWheelPosition += delta;
-        totalScrollAmount += delta;
-        final int newWheel = (int) Math.round(fractionalWheelPosition);
-        if (newWheel != lastWheel) {
             lastxEvents[queue.getNextPos()] = lastEventX;
             lastyEvents[queue.getNextPos()] = lastEventY;
             lastEventX = latestX;
             lastEventY = latestY;
-            dwheel += newWheel - lastWheel;
 
             xEvents[queue.getNextPos()] = latestX;
             yEvents[queue.getNextPos()] = latestY;
 
-            wheelEvents[queue.getNextPos()] = newWheel - lastWheel;
+            wheelEvents[queue.getNextPos()] = 0;
 
             buttonEvents[queue.getNextPos()] = -1;
             buttonEventStates[queue.getNextPos()] = false;
@@ -203,20 +155,92 @@ public class Mouse {
 
             queue.add();
         }
-        fractionalWheelPosition -= newWheel;
+    }
+
+    public static void addButtonEvent(int button, boolean pressed) {
+        if (button < 0) {
+            return;
+        }
+        synchronized (MOUSE_LOCK) {
+            lastxEvents[queue.getNextPos()] = lastEventX;
+            lastyEvents[queue.getNextPos()] = lastEventY;
+            lastEventX = latestX;
+            lastEventY = latestY;
+
+            xEvents[queue.getNextPos()] = latestX;
+            yEvents[queue.getNextPos()] = latestY;
+
+            wheelEvents[queue.getNextPos()] = 0;
+
+            buttonEvents[queue.getNextPos()] = button;
+            buttonEventStates[queue.getNextPos()] = pressed;
+
+            nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
+
+            queue.add();
+        }
+    }
+
+    static double fractionalWheelPosition = 0.0;
+    // Used for our config screen for ease of access
+    public static double totalScrollAmount = 0.0;
+
+    public static void addWheelEvent(double delta) {
+        if (delta == 0.0) {
+            return;
+        }
+        if (Config.INPUT_INVERT_WHEEL) {
+            delta = -delta;
+        }
+        delta *= Config.INPUT_SCROLL_SPEED;
+        if (Config.FORCE_DISCRETE_SCROLLING) {
+            delta = Math.signum(delta);
+        }
+
+        synchronized (MOUSE_LOCK) {
+            // Round instead of truncating toward zero, otherwise the first notch after a direction change is lost
+            // when hi-res sub-steps don't sum to exactly one notch (e.g. Logitech MagSpeed wheels)
+            final int lastWheel = (int) Math.round(fractionalWheelPosition);
+            fractionalWheelPosition += delta;
+            totalScrollAmount += delta;
+            final int newWheel = (int) Math.round(fractionalWheelPosition);
+            if (newWheel != lastWheel) {
+                lastxEvents[queue.getNextPos()] = lastEventX;
+                lastyEvents[queue.getNextPos()] = lastEventY;
+                lastEventX = latestX;
+                lastEventY = latestY;
+                dwheel += newWheel - lastWheel;
+
+                xEvents[queue.getNextPos()] = latestX;
+                yEvents[queue.getNextPos()] = latestY;
+
+                wheelEvents[queue.getNextPos()] = newWheel - lastWheel;
+
+                buttonEvents[queue.getNextPos()] = -1;
+                buttonEventStates[queue.getNextPos()] = false;
+
+                nanoTimeEvents[queue.getNextPos()] = Sys.getNanoTime();
+
+                queue.add();
+            }
+            fractionalWheelPosition -= newWheel;
+        }
     }
 
     public static void poll() {
+        synchronized (MOUSE_LOCK) {
+            if (!grabbed && clipPostionToDisplay) {
+                final int maxX = Display.getWidth() - 1;
+                final int maxY = Display.getHeight() - 1;
+                if (latestX < 0) latestX = 0;
+                if (latestY < 0) latestY = 0;
+                if (maxX >= 0 && latestX > maxX) latestX = maxX;
+                if (maxY >= 0 && latestY > maxY) latestY = maxY;
+            }
 
-        if (!grabbed && clipPostionToDisplay) {
-            if (latestX < 0) latestX = 0;
-            if (latestY < 0) latestY = 0;
-            if (latestX > Display.getWidth() - 1) latestX = Display.getWidth() - 1;
-            if (latestY > Display.getHeight() - 1) latestY = Display.getHeight() - 1;
+            x = latestX;
+            y = latestY;
         }
-
-        x = latestX;
-        y = latestY;
     }
 
     public static void create() {
@@ -268,7 +292,14 @@ public class Mouse {
     }
 
     public static boolean isButtonDown(int button) {
-        return (sdlMouseButtonFlags & (1 << (lwjglToSdlMouseButton(button) - 1))) != 0;
+        if (button < 0 || button >= 32) {
+            return false;
+        }
+        final int sdlButton = lwjglToSdlMouseButton(button);
+        if (sdlButton < 1 || sdlButton > 32) {
+            return false;
+        }
+        return (sdlMouseButtonFlags & (1 << (sdlButton - 1))) != 0;
     }
 
     public static boolean next() {
@@ -316,52 +347,64 @@ public class Mouse {
     }
 
     public static int getDX() {
-        int value = dx;
-        dx = 0;
-        dxFloat = 0;
-        return value;
+        synchronized (MOUSE_LOCK) {
+            int value = dx;
+            dx = 0;
+            dxFloat = 0;
+            return value;
+        }
     }
 
     public static int getDY() {
-        int value = dy;
-        dy = 0;
-        dyFloat = 0;
-        return value;
+        synchronized (MOUSE_LOCK) {
+            int value = dy;
+            dy = 0;
+            dyFloat = 0;
+            return value;
+        }
     }
 
     public static float lwjgl3ify$getDXFloat() {
-        float value = dxFloat;
-        dx = 0;
-        dxFloat = 0;
-        return value;
+        synchronized (MOUSE_LOCK) {
+            float value = dxFloat;
+            dx = 0;
+            dxFloat = 0;
+            return value;
+        }
     }
 
     public static float lwjgl3ify$getDYFloat() {
-        float value = dyFloat;
-        dy = 0;
-        dyFloat = 0;
-        return value;
+        synchronized (MOUSE_LOCK) {
+            float value = dyFloat;
+            dy = 0;
+            dyFloat = 0;
+            return value;
+        }
     }
 
     public static void lwjgl3ify$updateMouseHelper(FloatMouseHelper mouseHelper) {
-        mouseHelper.lwjgl3ify$setIntDX(dx);
-        mouseHelper.lwjgl3ify$setIntDY(dy);
-        mouseHelper.lwjgl3ify$setFloatDX(dxFloat);
-        mouseHelper.lwjgl3ify$setFloatDY(dyFloat);
-        dx = 0;
-        dxFloat = 0;
-        dy = 0;
-        dyFloat = 0;
+        synchronized (MOUSE_LOCK) {
+            mouseHelper.lwjgl3ify$setIntDX(dx);
+            mouseHelper.lwjgl3ify$setIntDY(dy);
+            mouseHelper.lwjgl3ify$setFloatDX(dxFloat);
+            mouseHelper.lwjgl3ify$setFloatDY(dyFloat);
+            dx = 0;
+            dxFloat = 0;
+            dy = 0;
+            dyFloat = 0;
+        }
     }
 
     public static int getDWheel() {
-        int value = dwheel;
-        dwheel = 0;
-        return value;
+        synchronized (MOUSE_LOCK) {
+            int value = dwheel;
+            dwheel = 0;
+            return value;
+        }
     }
 
     public static int getButtonCount() {
-        return 8; // max mouse buttons supported by GLFW
+        return 8; // max mouse buttons supported by SDL3
     }
 
     public static void setClipMouseCoordinatesToWindow(boolean clip) {
@@ -369,11 +412,12 @@ public class Mouse {
     }
 
     public static void setCursorPosition(int new_x, int new_y) {
-        if (grabbed) {
+        if (grabbed || !Display.isCreated() || Display.getWindow() == 0L) {
             return;
         }
         // convert back from framebuffer coordinates to screen-space coordinates
-        float inv_scale = 1.0f / Display.getPixelScaleFactor();
+        float scale = Display.getPixelScaleFactor();
+        float inv_scale = scale > 0.0f ? 1.0f / scale : 1.0f;
         MainThreadExec.runOnMainThread(
             () -> { SDL_WarpMouseInWindow(Display.getWindow(), new_x * inv_scale, new_y * inv_scale); });
     }
@@ -388,7 +432,7 @@ public class Mouse {
     public static synchronized Cursor setNativeCursor(final Cursor cursor) {
         final Cursor prevCursor = currentCursor;
         currentCursor = cursor;
-        if (!Display.isCreated()) {
+        if (!Display.isCreated() || Display.getWindow() == 0L) {
             return prevCursor;
         }
 
@@ -404,11 +448,40 @@ public class Mouse {
         return prevCursor;
     }
 
-    public static void destroy() {}
+    public static synchronized void destroy() {
+        if (grabbed && Display.isCreated() && Display.getWindow() != 0L) {
+            try {
+                MainThreadExec.runOnMainThread(() -> SDL_SetWindowRelativeMouseMode(Display.getWindow(), false));
+            } catch (Throwable ignored) {}
+        }
+        grabbed = false;
+        currentCursor = null;
+        if (systemCursor != 0L) {
+            final long toDestroy = systemCursor;
+            systemCursor = 0L;
+            MainThreadExec.runOnMainThread(() -> SDL_DestroyCursor(toDestroy));
+        }
+        synchronized (MOUSE_LOCK) {
+            dx = 0;
+            dy = 0;
+            dwheel = 0;
+            dxFloat = 0;
+            dyFloat = 0;
+            dxAccum = 0;
+            dyAccum = 0;
+            fractionalWheelPosition = 0.0;
+            ignoreNextDelta = 0;
+            ignoreNextMove = 0;
+        }
+    }
 
     public static int getButtonIndex(String buttonName) {
-        if (buttonName.matches("BUTTON[0-9]+")) {
-            return Integer.parseInt(StringUtils.removeStart(buttonName, "BUTTON"));
+        if (buttonName != null && buttonName.matches("BUTTON[0-9]+")) {
+            try {
+                return Integer.parseInt(StringUtils.removeStart(buttonName, "BUTTON"));
+            } catch (NumberFormatException e) {
+                return -1;
+            }
         } else {
             return -1;
         }

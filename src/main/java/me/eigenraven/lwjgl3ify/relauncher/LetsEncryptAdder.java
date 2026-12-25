@@ -64,40 +64,38 @@ public class LetsEncryptAdder {
         SSLContext.setDefault(sslContext);
     }
 
-    public static void addLetsEncryptCertificates() {
+    public static synchronized void addLetsEncryptCertificates() {
         if (alreadyAdded) {
             return;
         }
 
-        String version = System.getProperty("java.version");
-        Pattern p = Pattern.compile("^(\\d+\\.\\d+).*?_(\\d+).*");
-        Matcher matcher = p.matcher(version);
-        String majorVersion;
-        int minorVersion;
-        if (matcher.matches()) {
-            majorVersion = matcher.group(1);
-            minorVersion = Integer.parseInt(matcher.group(2));
-        } else {
-            majorVersion = "1.7";
-            minorVersion = 110;
-            LOGGER.info("Regex to parse Java version failed - applying anyway.");
+        String version = System.getProperty("java.version", "");
+        if (isJava9OrLater(version)) {
+            LOGGER.info("Running on Java 9+ ({}); keeping built-in JVM SSL trust store.", version);
+            alreadyAdded = true;
+            return;
         }
 
-        switch (majorVersion) {
-            case "1.7":
-                if (minorVersion >= 111) {
-                    LOGGER.info("Not running as Java version is at least Java 7u111.");
-                    alreadyAdded = true;
-                    return;
-                }
-                break;
-            case "1.8":
-                if (minorVersion >= 101) {
-                    LOGGER.info("Not running as Java version is at least Java 8u101.");
-                    alreadyAdded = true;
-                    return;
-                }
-                break;
+        Pattern p = Pattern.compile("^1\\.(\\d+).*?_(\\d+).*");
+        Matcher matcher = p.matcher(version);
+        if (!matcher.matches()) {
+            // Unrecognized legacy Java version — do NOT clobber a modern JVM's truststore
+            LOGGER.info("Could not parse legacy Java version '{}' — skipping bundled cacerts override.", version);
+            alreadyAdded = true;
+            return;
+        }
+
+        int minor = Integer.parseInt(matcher.group(1));
+        int update = Integer.parseInt(matcher.group(2));
+        if (minor == 7 && update >= 111) {
+            LOGGER.info("Not running as Java version is at least Java 7u111.");
+            alreadyAdded = true;
+            return;
+        }
+        if (minor == 8 && update >= 101) {
+            LOGGER.info("Not running as Java version is at least Java 8u101.");
+            alreadyAdded = true;
+            return;
         }
 
         try {
@@ -110,5 +108,23 @@ public class LetsEncryptAdder {
         }
 
         alreadyAdded = true;
+    }
+
+    private static boolean isJava9OrLater(String version) {
+        if (version == null || version.isEmpty()) {
+            return false;
+        }
+        if (version.startsWith("1.")) {
+            return false;
+        }
+        Matcher m = Pattern.compile("^(\\d+)").matcher(version);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1)) >= 9;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 }

@@ -4,6 +4,11 @@ import java.awt.GraphicsEnvironment;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.management.ManagementFactory;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.swing.JOptionPane;
 
@@ -24,6 +29,8 @@ import me.eigenraven.lwjgl3ify.rfb.transformers.UnfinalizeObjectHoldersTransform
 
 public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
 
+    private static final Pattern LEADING_VERSION_PATTERN = Pattern.compile("^(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?");
+
     @Override
     public void onConstruction(@NotNull PluginContext ctx) {
         Launch.classLoader.addClassLoaderExclusion("me.eigenraven.lwjgl3ify.rfb.EarlyConfig");
@@ -37,7 +44,8 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
                 .findStatic(earlyConfig, "load", MethodType.methodType(void.class))
                 .invokeExact();
         } catch (Throwable e) {
-            throw Throwables.propagate(e);
+            Throwables.throwIfUnchecked(e);
+            throw new RuntimeException(e);
         }
         verifyJavaVersion();
         Launch.classLoader.addClassLoaderExclusion("org.openjdk.nashorn");
@@ -54,44 +62,127 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
             new UnfinalizeObjectHoldersTransformer(), new ForgePatchTransformer() };
     }
 
+    private static int parseMajorVersion(String versionStr) {
+        if (versionStr == null || versionStr.isEmpty()) {
+            return -1;
+        }
+        final Matcher m = LEADING_VERSION_PATTERN.matcher(versionStr.trim());
+        if (!m.find()) {
+            return -1;
+        }
+        try {
+            final int first = Integer.parseInt(m.group(1));
+            if (first == 1 && m.group(2) != null) {
+                return Integer.parseInt(m.group(2));
+            }
+            return first;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static boolean isHeadlessSafe() {
+        try {
+            return GraphicsEnvironment.isHeadless();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private static void failJavaVersion(String message, String runtimeVersion) {
+        System.err.println("=================================================================");
+        System.err.println(message);
+        System.err.println("Your Java version is: " + runtimeVersion);
+        System.err.println("=================================================================");
+        if (!isHeadlessSafe()) {
+            try {
+                JOptionPane.showMessageDialog(null, message + "\nYour Java version is: " + runtimeVersion,
+                    "Java version requirement not met", JOptionPane.ERROR_MESSAGE);
+            } catch (Throwable ignored) {
+                // Headless / unavailable desktop environment
+            }
+        }
+        System.exit(1);
+    }
+
     private void verifyJavaVersion() {
-        if (!Boolean.getBoolean("lwjgl3ify.skipjavacheck")) {
-            final String specVer = System.getProperty("java.specification.version");
-            if (specVer.equals("17")) {
-                try {
-                    final Class<?> cRuntime = Class.forName("java.lang.Runtime");
-                    final Class<?> cRuntimeVersion = Class.forName("java.lang.Runtime$Version");
-                    final MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-                    final MethodHandle mRuntimeVersion = lookup
-                        .findStatic(cRuntime, "version", MethodType.methodType(cRuntimeVersion));
-                    final MethodHandle mVersionParse = lookup
-                        .findStatic(cRuntimeVersion, "parse", MethodType.methodType(cRuntimeVersion, String.class));
-                    final MethodHandle mVersionCompareTo = lookup.findVirtual(
-                        cRuntimeVersion,
-                        "compareToIgnoreOptional",
-                        MethodType.methodType(int.class, cRuntimeVersion));
-                    final Object runtimeVersion = mRuntimeVersion.invoke();
-                    final Object ver17_0_6 = mVersionParse.invoke("17.0.6");
-                    final int cmpResult = (int) mVersionCompareTo.invoke(runtimeVersion, ver17_0_6);
-                    if (cmpResult < 0) {
-                        if (GraphicsEnvironment.isHeadless()) {
-                            System.err.println("=================================================================");
-                            System.err.println("Upgrade your Java 17 install to Java 17.0.6 for lwjgl3ify to work");
-                            System.err.println("Your Java version is: " + runtimeVersion);
-                            System.err.println("=================================================================");
-                        } else {
-                            JOptionPane.showMessageDialog(
-                                null,
-                                "Upgrade your Java 17 install to Java 17.0.6 for lwjgl3ify to work\nYour java version is: "
-                                    + runtimeVersion,
-                                "Java version requirement not met",
-                                JOptionPane.ERROR_MESSAGE);
-                        }
-                        System.exit(1);
-                    }
-                } catch (Throwable e) {
-                    throw new RuntimeException(e);
+        if (Boolean.getBoolean("lwjgl3ify.skipjavacheck")) {
+            return;
+        }
+        String runtimeVersionStr = System.getProperty("java.version", "unknown");
+        int major = -1;
+        try {
+            final Class<?> cRuntime = Class.forName("java.lang.Runtime");
+            final Class<?> cRuntimeVersion = Class.forName("java.lang.Runtime$Version");
+            final MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+            final MethodHandle mRuntimeVersion = lookup
+                .findStatic(cRuntime, "version", MethodType.methodType(cRuntimeVersion));
+            final MethodHandle mMajor = lookup.findVirtual(cRuntimeVersion, "major", MethodType.methodType(int.class));
+            final Object runtimeVersion = mRuntimeVersion.invoke();
+            runtimeVersionStr = String.valueOf(runtimeVersion);
+            major = (int) mMajor.invoke(runtimeVersion);
+
+            if (major < 17) {
+                failJavaVersion(
+                    "lwjgl3ify requires Java 17.0.6 or newer (Java 27 is fully supported for client and server).",
+                    runtimeVersionStr);
+                return;
+            }
+            if (major == 17) {
+                final MethodHandle mVersionParse = lookup
+                    .findStatic(cRuntimeVersion, "parse", MethodType.methodType(cRuntimeVersion, String.class));
+                final MethodHandle mVersionCompareTo = lookup.findVirtual(
+                    cRuntimeVersion,
+                    "compareToIgnoreOptional",
+                    MethodType.methodType(int.class, cRuntimeVersion));
+                final Object ver17_0_6 = mVersionParse.invoke("17.0.6");
+                final int cmpResult = (int) mVersionCompareTo.invoke(runtimeVersion, ver17_0_6);
+                if (cmpResult < 0) {
+                    failJavaVersion(
+                        "Upgrade your Java 17 install to Java 17.0.6 or newer (Java 27 recommended) for lwjgl3ify to work.",
+                        runtimeVersionStr);
+                    return;
                 }
+            }
+        } catch (Throwable e) {
+            final String specVer = System.getProperty("java.specification.version", "");
+            major = parseMajorVersion(specVer);
+            if (major < 17) {
+                failJavaVersion(
+                    "lwjgl3ify requires Java 17.0.6 or newer (Java 27 is fully supported for client and server).",
+                    runtimeVersionStr);
+                return;
+            }
+        }
+
+        if (major >= 23) {
+            try {
+                final List<String> inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
+                boolean hasUnsafeAllow = false;
+                boolean hasFinalMutation = false;
+                for (String arg : inputArgs) {
+                    final String lower = arg.toLowerCase(Locale.ROOT);
+                    if (lower.startsWith("--sun-misc-unsafe-memory-access=allow")) {
+                        hasUnsafeAllow = true;
+                    }
+                    if (lower.startsWith("--enable-final-field-mutation")) {
+                        hasFinalMutation = true;
+                    }
+                }
+                if (!hasUnsafeAllow) {
+                    System.err.println(
+                        "[lwjgl3ify] WARNING: Running on Java "
+                            + major
+                            + " without --sun-misc-unsafe-memory-access=allow. If the JVM exits on sun.misc.Unsafe access, add this flag.");
+                }
+                if (major >= 26 && !hasFinalMutation) {
+                    System.err.println(
+                        "[lwjgl3ify] WARNING: Running on Java "
+                            + major
+                            + " without --enable-final-field-mutation=ALL-UNNAMED (required by JEP 500 if reflective final field mutation is needed).");
+                }
+            } catch (Throwable ignored) {
+                // Management module may be absent in custom runtimes
             }
         }
     }

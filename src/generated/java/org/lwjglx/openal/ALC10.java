@@ -23,34 +23,58 @@ public class ALC10 {
     public static final int ALC_TRUE = (int) 1;
 
     public static boolean alcCloseDevice(org.lwjglx.openal.ALCdevice device) {
-
+        if (device == null) {
+            return false;
+        }
         boolean returnValue = org.lwjgl.openal.ALC10.alcCloseDevice(getDevice(device));
-
+        if (returnValue) {
+            device.setInvalid();
+        }
         return returnValue;
     }
 
     public static org.lwjglx.openal.ALCcontext alcCreateContext(org.lwjglx.openal.ALCdevice arg0,
         java.nio.IntBuffer arg1) {
-
-        org.lwjglx.openal.ALCcontext returnValue = new ALCcontext(
-            org.lwjgl.openal.ALC10.alcCreateContext(arg0.device, arg1));
-
+        if (arg0 == null) {
+            return null;
+        }
+        final long ctxHandle = org.lwjgl.openal.ALC10.alcCreateContext(arg0.device, arg1);
+        if (ctxHandle == 0L) {
+            return null;
+        }
+        final ALCcontext returnValue = new ALCcontext(ctxHandle);
+        arg0.addContext(returnValue);
         return returnValue;
     }
 
     public static org.lwjglx.openal.ALCcontext alcGetCurrentContext() {
-
-        org.lwjglx.openal.ALCcontext returnValue = new ALCcontext(org.lwjgl.openal.ALC10.alcGetCurrentContext());
-
-        return returnValue;
+        final long ctxHandle = org.lwjgl.openal.ALC10.alcGetCurrentContext();
+        if (ctxHandle == 0L) {
+            return null;
+        }
+        return new ALCcontext(ctxHandle);
     }
 
     public static void alcDestroyContext(org.lwjglx.openal.ALCcontext ctx) {
-        org.lwjgl.openal.ALC10.alcDestroyContext(getContext(ctx));
+        if (ctx == null) {
+            return;
+        }
+        final long handle = getContext(ctx);
+        if (handle != 0L) {
+            org.lwjgl.openal.ALC10.alcDestroyContext(handle);
+            ctx.setInvalid();
+        }
     }
 
     public static org.lwjglx.openal.ALCdevice alcGetContextsDevice(org.lwjglx.openal.ALCcontext ctx) {
-        final long devId = org.lwjgl.openal.ALC10.alcGetContextsDevice(getContext(ctx));
+        final long ctxHandle = getContext(ctx);
+        if (ctxHandle == 0L) {
+            return null;
+        }
+        final long devId = org.lwjgl.openal.ALC10.alcGetContextsDevice(ctxHandle);
+        if (devId == 0L) {
+            return null;
+        }
         return new ALCdevice(devId);
     }
 
@@ -101,11 +125,11 @@ public class ALC10 {
     }
 
     public static org.lwjglx.openal.ALCdevice alcOpenDevice(java.lang.String arg0) {
-
-        org.lwjglx.openal.ALCdevice returnValue = new org.lwjglx.openal.ALCdevice(
-            org.lwjgl.openal.ALC10.alcOpenDevice(arg0));
-
-        return returnValue;
+        final long devHandle = org.lwjgl.openal.ALC10.alcOpenDevice(arg0);
+        if (devHandle == 0L) {
+            return null;
+        }
+        return new org.lwjglx.openal.ALCdevice(devHandle);
     }
 
     private static long getDevice(org.lwjglx.openal.ALCdevice dev) {

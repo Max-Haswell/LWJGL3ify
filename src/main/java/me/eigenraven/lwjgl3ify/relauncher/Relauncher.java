@@ -1,22 +1,31 @@
 package me.eigenraven.lwjgl3ify.relauncher;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.management.ManagementFactory;
 import java.lang.management.RuntimeMXBean;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import net.minecraft.launchwrapper.Launch;
@@ -54,9 +63,10 @@ public class Relauncher {
         this.args = args;
         this.gameVersion = gameVersion;
 
-        final String userHome = System.getProperty("user.home");
-        final String system = System.getProperty("os.name")
-            .toLowerCase();
+        final String rawUserHome = System.getProperty("user.home");
+        final String userHome = (rawUserHome == null || rawUserHome.isEmpty()) ? "." : rawUserHome;
+        final String system = System.getProperty("os.name", "")
+            .toLowerCase(Locale.ROOT);
         Path cacheDir;
         try {
             if (system.contains("win")) {
@@ -125,10 +135,12 @@ public class Relauncher {
         final List<String> classpath = new ArrayList<>();
         try {
             // Extract RFB&libraries jar
-            final byte[] forgePatchesData = IOUtils.toByteArray(
-                Objects.requireNonNull(
-                    Relauncher.class.getResourceAsStream("forgePatches.zip"),
-                    "missing bundled forgePatches jar"));
+            final byte[] forgePatchesData;
+            try (InputStream fpStream = Objects.requireNonNull(
+                Relauncher.class.getResourceAsStream("forgePatches.zip"),
+                "missing bundled forgePatches jar")) {
+                forgePatchesData = IOUtils.toByteArray(fpStream);
+            }
             final String forgePatchesDigest = DigestUtils.sha256Hex(forgePatchesData);
             final Path jarsDir = mavenDownloadPath.getParent()
                 .resolve("jars");
@@ -136,7 +148,19 @@ public class Relauncher {
             final Path jarFile = jarsDir.resolve("forgePatches-" + forgePatchesDigest + ".jar");
             if (!Files.exists(jarFile)) {
                 logger.info("Extracting bundled early classpath libraries to {}", jarFile);
-                Files.write(jarFile, forgePatchesData, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                final Path tmpJar = jarsDir.resolve("forgePatches-" + forgePatchesDigest + "-" + System.nanoTime() + ".tmp");
+                try {
+                    Files.write(tmpJar, forgePatchesData, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+                    try {
+                        Files.move(tmpJar, jarFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (AtomicMoveNotSupportedException e) {
+                        Files.move(tmpJar, jarFile, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    try {
+                        Files.deleteIfExists(tmpJar);
+                    } catch (IOException ignored) {}
+                }
             } else {
                 logger.info("Using previously extracted bundled early classpath libraries from {}", jarFile);
             }
@@ -184,11 +208,98 @@ public class Relauncher {
     }
 
     private static long getCurrentPid() {
-        final RuntimeMXBean runtime = ManagementFactory.getRuntimeMXBean();
-        // getName is implemented to return getPid() + "@" + hostname
-        final String combinedPidHostname = runtime.getName();
-        final String[] parts = combinedPidHostname.split("@", 2);
-        return Integer.parseInt(parts[0]);
+        try {
+            final RuntimeMXBean runtime = ManagementFactory.getRuntimeMXBean();
+            // getName is implemented to return getPid() + "@" + hostname
+            final String combinedPidHostname = runtime.getName();
+            final String[] parts = combinedPidHostname.split("@", 2);
+            return Long.parseLong(parts[0]);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private static final Pattern JAVA_VERSION_PATTERN = Pattern.compile("version \"(\\d+)(?:\\.(\\d+))?");
+
+    static int parseJavaMajorVersion(String versionOutput) {
+        if (versionOutput == null || versionOutput.isEmpty()) {
+            return -1;
+        }
+        Matcher m = JAVA_VERSION_PATTERN.matcher(versionOutput);
+        if (!m.find()) {
+            return -1;
+        }
+        try {
+            int first = Integer.parseInt(m.group(1));
+            if (first == 1 && m.group(2) != null) {
+                return Integer.parseInt(m.group(2));
+            }
+            return first;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    static int probeTargetJavaMajorVersion(String javaPath) {
+        String probePath = javaPath;
+        if (probePath == null || probePath.isEmpty()) {
+            probePath = SystemUtils.IS_OS_WINDOWS ? "java" : "java";
+        } else if (SystemUtils.IS_OS_WINDOWS) {
+            String lower = probePath.toLowerCase(Locale.ROOT);
+            if (lower.endsWith("javaw.exe")) {
+                probePath = probePath.substring(0, probePath.length() - "javaw.exe".length()) + "java.exe";
+            } else if (lower.endsWith("javaw")) {
+                probePath = probePath.substring(0, probePath.length() - "javaw".length()) + "java";
+            }
+        }
+        try {
+            Process p = new ProcessBuilder(probePath, "-version")
+                .redirectErrorStream(true)
+                .start();
+            try {
+                p.getOutputStream()
+                    .close();
+            } catch (IOException ignored) {}
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            try (InputStream is = p.getInputStream()) {
+                int n;
+                int total = 0;
+                while (total < 16384 && (n = is.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                    total += n;
+                }
+            }
+            if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return -1;
+            }
+            return parseJavaMajorVersion(baos.toString(StandardCharsets.UTF_8.name()));
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    static void addRecommendedJavaArgsForVersion(List<String> cmd, int javaMajorVersion) {
+        // Filter JDK-version-specific flags so launching on an older/custom JVM does not fail with unrecognized option,
+        // while Java 27 (and unknown probes defaulting to modern) gets all required flags.
+        for (String arg : RECOMMENDED_JAVA_ARGS) {
+            if (arg == null || arg.isEmpty()) {
+                continue;
+            }
+            if (javaMajorVersion > 0) {
+                if (arg.equals("--sun-misc-unsafe-memory-access=allow") && javaMajorVersion < 23) {
+                    continue;
+                }
+                if (arg.equals("--enable-final-field-mutation=ALL-UNNAMED") && javaMajorVersion < 26) {
+                    continue;
+                }
+                if (arg.equals("-XX:+ZGenerational") && javaMajorVersion >= 24) {
+                    continue;
+                }
+            }
+            cmd.add(arg);
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -205,7 +316,11 @@ public class Relauncher {
         // In case of broken LW-like classloaders that pass in jar: urls as the code source
         while ("jar".equalsIgnoreCase(myJarUrl.getProtocol())) {
             final String str = myJarUrl.toString();
-            myJarUrl = new URL(str.substring(4, str.lastIndexOf('!')));
+            final int bangIdx = str.lastIndexOf('!');
+            if (bangIdx <= 4) {
+                break;
+            }
+            myJarUrl = new URL(str.substring(4, bangIdx));
         }
         final Path myJarPath;
         try {
@@ -214,12 +329,27 @@ public class Relauncher {
             throw new RuntimeException(e);
         }
 
+        final String[] javas = RelauncherConfig.config.javaInstallationsCache;
+        final int javaIdx = RelauncherConfig.config.javaInstallation;
+        final String javaPath;
+        if (javas == null || javaIdx < 0 || javaIdx >= javas.length || javas[javaIdx] == null
+            || javas[javaIdx].isEmpty()) {
+            javaPath = SystemUtils.IS_OS_WINDOWS ? "javaw" : "java";
+        } else {
+            javaPath = javas[javaIdx];
+        }
+
+        final int targetJavaMajor = probeTargetJavaMajorVersion(javaPath);
+        if (targetJavaMajor > 0) {
+            logger.info("Detected target JVM at {} (Java {})", javaPath, targetJavaMajor);
+        }
+
         final List<String> cmd = new ArrayList<>();
-        cmd.addAll(Arrays.asList(RECOMMENDED_JAVA_ARGS));
+        addRecommendedJavaArgsForVersion(cmd, targetJavaMajor);
         if (SystemUtils.IS_OS_MAC) {
             cmd.add("-XstartOnFirstThread");
         }
-        cmd.addAll(RelauncherConfig.config.toJvmArgs());
+        cmd.addAll(RelauncherConfig.config.toJvmArgs(targetJavaMajor));
         cmd.add("-cp");
         cmd.add(StringUtils.join(createClasspath(), File.pathSeparatorChar));
         // Forward any custom system properties
@@ -255,63 +385,91 @@ public class Relauncher {
         cmd.addAll(Arrays.asList(args));
 
         final Path argFile = Files.createTempFile("lwjgl3ify-relaunch-", ".arg");
-        Files.write(
-            argFile,
-            cmd.stream()
-                .map(Relauncher::quoteArgFileEntry)
-                .collect(Collectors.toList()),
-            argFileCharset());
+        try {
+            Files.write(
+                argFile,
+                cmd.stream()
+                    .map(Relauncher::quoteArgFileEntry)
+                    .collect(Collectors.toList()),
+                argFileCharset());
 
-        final List<String> bootstrapCmd = new ArrayList<>();
-        final String[] javas = RelauncherConfig.config.javaInstallationsCache;
-        final int javaIdx = RelauncherConfig.config.javaInstallation;
-        final String javaPath;
-        if (javaIdx < 0 || javaIdx >= javas.length) {
-            javaPath = SystemUtils.IS_OS_WINDOWS ? "javaw" : "java";
-        } else {
-            javaPath = javas[javaIdx];
-        }
-        bootstrapCmd.add(javaPath);
-        if (RelauncherConfig.config.forwardLogs) {
-            bootstrapCmd.add("@" + argFile);
-        } else {
-            bootstrapCmd.add("-Xms16M");
-            bootstrapCmd.add("-Xmx256M");
-            bootstrapCmd.add("-cp");
-            bootstrapCmd.add(forgePatchesJarPath + File.pathSeparator + myJarPath);
-            bootstrapCmd.add("me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain");
-            bootstrapCmd.add(Long.toString(getCurrentPid()));
-            bootstrapCmd.add("true");
+            final List<String> bootstrapCmd = new ArrayList<>();
             bootstrapCmd.add(javaPath);
-            bootstrapCmd.add(argFile.toString());
-        }
+            if (RelauncherConfig.config.forwardLogs) {
+                bootstrapCmd.add("@" + argFile);
+            } else {
+                bootstrapCmd.add("-Xms16M");
+                bootstrapCmd.add("-Xmx256M");
+                bootstrapCmd.add("-cp");
+                bootstrapCmd.add(forgePatchesJarPath + File.pathSeparator + myJarPath);
+                bootstrapCmd.add("me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain");
+                bootstrapCmd.add(Long.toString(getCurrentPid()));
+                bootstrapCmd.add("true");
+                bootstrapCmd.add(javaPath);
+                bootstrapCmd.add(argFile.toString());
+            }
 
-        final ProcessBuilder pb = new ProcessBuilder(bootstrapCmd);
-        pb.inheritIO();
-        if (!RelauncherConfig.config.forwardLogs) {
-            pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
-        }
-        logger.info("Starting relaunched process using args {}", bootstrapCmd);
-        final Process p = pb.start();
-        if (RelauncherConfig.config.forwardLogs) {
-            while (p.isAlive()) {
+            final ProcessBuilder pb = new ProcessBuilder(bootstrapCmd);
+            pb.inheritIO();
+            if (!RelauncherConfig.config.forwardLogs) {
+                pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+            }
+            logger.info("Starting relaunched process using args {}", bootstrapCmd);
+            final Process p = pb.start();
+            if (RelauncherConfig.config.forwardLogs) {
+                int exitCode = 1;
                 try {
-                    p.waitFor();
-                    break;
-                } catch (InterruptedException e) {
-                    continue;
+                    while (true) {
+                        try {
+                            exitCode = p.waitFor();
+                            break;
+                        } catch (InterruptedException e) {
+                            Thread.currentThread()
+                                .interrupt();
+                            break;
+                        }
+                    }
+                } finally {
+                    try {
+                        Files.deleteIfExists(argFile);
+                    } catch (IOException ignored) {}
                 }
+                runtimeExit(exitCode);
+            } else {
+                // Wait for the "quit" message from the child process
+                try (InputStream is = p.getInputStream()) {
+                    byte[] buf = new byte[64];
+                    int totalRead = 0;
+                    while (totalRead < buf.length) {
+                        int n = is.read(buf, totalRead, buf.length - totalRead);
+                        if (n < 0) {
+                            break;
+                        }
+                        totalRead += n;
+                        String chunk = new String(buf, 0, totalRead, StandardCharsets.UTF_8);
+                        if (chunk.contains("quit")) {
+                            break;
+                        }
+                    }
+                } catch (IOException e) {
+                    // ignored
+                }
+                runtimeExit(0);
             }
-            runtimeExit(p.exitValue());
-        } else {
-            // Wait for the "quit" message from the child process
+        } catch (Throwable t) {
             try {
-                p.getInputStream()
-                    .read(new byte[6]);
-            } catch (IOException e) {
-                // ignored
+                Files.deleteIfExists(argFile);
+            } catch (IOException ignored) {}
+            if (t instanceof IOException) {
+                throw (IOException) t;
             }
-            runtimeExit(0);
+            if (t instanceof RuntimeException) {
+                throw (RuntimeException) t;
+            }
+            if (t instanceof Error) {
+                throw (Error) t;
+            }
+            throw new RuntimeException(t);
         }
     }
 }

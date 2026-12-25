@@ -13,6 +13,7 @@ import com.google.common.base.Throwables;
 
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.common.registry.GameRegistry;
+import me.eigenraven.lwjgl3ify.UnsafeHacks;
 
 @Mixin(targets = { "cpw.mods.fml.common.registry.ItemStackHolderRef" }, remap = false)
 public class ItemStackHolderRef {
@@ -37,8 +38,10 @@ public class ItemStackHolderRef {
     private static void makeWritable(Field f) {
         try {
             f.setAccessible(true);
-        } catch (Exception e) {
-            throw Throwables.propagate(e);
+        } catch (Throwable e) {
+            if (!UnsafeHacks.isUnsafeAvailable()) {
+                throw Throwables.propagate(e);
+            }
         }
     }
 
@@ -48,6 +51,9 @@ public class ItemStackHolderRef {
      */
     @Overwrite
     public void apply() {
+        if (field == null) {
+            return;
+        }
         ItemStack is;
         try {
             is = GameRegistry.makeItemStack(itemName, meta, 1, serializednbt);
@@ -59,7 +65,7 @@ public class ItemStackHolderRef {
                     itemName,
                     meta,
                     serializednbt,
-                    field.getClass()
+                    field.getDeclaringClass()
                         .getName(),
                     field.getName());
             throw e;
@@ -67,14 +73,18 @@ public class ItemStackHolderRef {
         try {
             field.set(null, is);
         } catch (Throwable e) {
-            FMLLog.getLogger()
-                .log(
-                    Level.WARN,
-                    "Unable to set {} with value {},{},{}",
-                    this.field,
-                    this.itemName,
-                    this.meta,
-                    this.serializednbt);
+            try {
+                UnsafeHacks.setField(field, null, is);
+            } catch (Throwable fallbackError) {
+                FMLLog.getLogger()
+                    .log(
+                        Level.WARN,
+                        "Unable to set {} with value {},{},{}",
+                        this.field,
+                        this.itemName,
+                        this.meta,
+                        this.serializednbt);
+            }
         }
     }
 }

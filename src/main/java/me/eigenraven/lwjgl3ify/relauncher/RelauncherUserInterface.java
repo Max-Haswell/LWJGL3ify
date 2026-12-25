@@ -87,7 +87,8 @@ public class RelauncherUserInterface {
                 SwingUtilities.invokeLater(runnable);
             }
         } catch (InterruptedException e) {
-            // cancelled
+            Thread.currentThread()
+                .interrupt();
         } catch (InvocationTargetException e) {
             throw Throwables.propagate(e.getCause());
         }
@@ -113,7 +114,7 @@ public class RelauncherUserInterface {
             progressDialog.add(dialogContent.panel);
 
             dialogContent.progressBar.setMinimum(0);
-            dialogContent.progressBar.setMaximum(totalTasks);
+            dialogContent.progressBar.setMaximum(Math.max(1, totalTasks));
             dialogContent.progressBar.setValue(0);
             dialogContent.cancelButton.addActionListener(al -> { relauncher.runtimeExit(1); });
 
@@ -125,17 +126,14 @@ public class RelauncherUserInterface {
             final AtomicReference<Throwable> dlException = new AtomicReference<>(null);
             dlThread.setUncaughtExceptionHandler((_thread, exception) -> dlException.set(exception));
 
-            final Timer updater = new Timer(1000 / 120, al -> {
+            final Timer updater = new Timer(50, null);
+            updater.addActionListener(al -> {
                 final int remaining = dler.remainingTasks();
-                dialogContent.progressBar.setValue(totalTasks - remaining);
+                dialogContent.progressBar.setValue(Math.max(0, totalTasks - remaining));
                 final String files = StringUtils.join(dler.busyDownloads, ", ");
                 dialogContent.filesLabel.setText(files);
-                if (remaining <= 0) {
-                    try {
-                        dlThread.join();
-                    } catch (InterruptedException e) {
-                        throw new RuntimeException(e);
-                    }
+                if (!dlThread.isAlive()) {
+                    updater.stop();
                     final Throwable exception = dlException.get();
                     if (exception != null) {
                         dialogContent.filesLabel.setText(
@@ -153,6 +151,7 @@ public class RelauncherUserInterface {
 
                 @Override
                 public void windowClosed(WindowEvent e) {
+                    updater.stop();
                     if (!normallyTerminated.get()) {
                         relauncher.runtimeExit(1);
                     }
@@ -171,12 +170,27 @@ public class RelauncherUserInterface {
     private static long getTotalMemoryBytes() {
         try {
             MBeanServer mBeanServer = ManagementFactory.getPlatformMBeanServer();
-            Object attribute = mBeanServer
-                .getAttribute(new ObjectName("java.lang", "type", "OperatingSystem"), "TotalPhysicalMemorySize");
-            return Long.parseLong(attribute.toString());
-        } catch (Exception e) {
-            return 8192;
-        }
+            ObjectName osBean = new ObjectName("java.lang", "type", "OperatingSystem");
+            // JDK 14+ replaced TotalPhysicalMemorySize with TotalMemorySize
+            try {
+                Object modern = mBeanServer.getAttribute(osBean, "TotalMemorySize");
+                if (modern != null) {
+                    long val = Long.parseLong(modern.toString());
+                    if (val > 0L) {
+                        return val;
+                    }
+                }
+            } catch (Exception ignored) {}
+            Object attribute = mBeanServer.getAttribute(osBean, "TotalPhysicalMemorySize");
+            if (attribute != null) {
+                long val = Long.parseLong(attribute.toString());
+                if (val > 0L) {
+                    return val;
+                }
+            }
+        } catch (Exception ignored) {}
+        // Fallback: 8 GiB (in bytes, NOT kilobytes)
+        return 8L * 1024L * 1024L * 1024L;
     }
 
     public void startSettingsIfNeeded() {
@@ -206,7 +220,10 @@ public class RelauncherUserInterface {
 
             // Configure memory sliders
             final long totalSystemMemory = getTotalMemoryBytes();
-            final int totalSystemMemoryMB = (int) ((totalSystemMemory + (1024 * 1024) - 1) / (1024 * 1024));
+            final long totalSystemMemoryMBLong = (totalSystemMemory + (1024L * 1024L - 1L)) / (1024L * 1024L);
+            final int totalSystemMemoryMB = (int) Math.max(1024L, Math.min(Integer.MAX_VALUE, totalSystemMemoryMBLong));
+            contents.optMinMemory.setMinimum(256);
+            contents.optMaxMemory.setMinimum(256);
             contents.optMinMemory.setMaximum(totalSystemMemoryMB);
             contents.optMaxMemory.setMaximum(totalSystemMemoryMB);
             int memTickSpacing = 1024;
@@ -220,18 +237,20 @@ public class RelauncherUserInterface {
 
             // Update labels
             contents.labelMinJavaVer
-                .setText(String.format(contents.translations.getString(TranslationsBundle.KEY_MIN_MOD_JAVA), 17));
+                .setText(String.format(contents.translations.getString(TranslationsBundle.KEY_MIN_MOD_JAVA), 27));
 
             // Set settings values
             final RelauncherConfig.ConfigObject initCfg = RelauncherConfig.config;
-            final DefaultComboBoxModel<String> modelJavaPaths = new DefaultComboBoxModel<>(
-                initCfg.javaInstallationsCache.clone());
+            final String[] cachedJavas = initCfg.javaInstallationsCache != null ? initCfg.javaInstallationsCache.clone()
+                : new String[0];
+            final DefaultComboBoxModel<String> modelJavaPaths = new DefaultComboBoxModel<>(cachedJavas);
             contents.comboJavaExecutable.setModel(modelJavaPaths);
             if (modelJavaPaths.getSize() > 0) {
-                contents.comboJavaExecutable.setSelectedIndex(initCfg.javaInstallation);
+                contents.comboJavaExecutable
+                    .setSelectedIndex(Math.max(0, Math.min(initCfg.javaInstallation, modelJavaPaths.getSize() - 1)));
             }
-            contents.optMinMemory.setValue(initCfg.minMemoryMB);
-            contents.optMaxMemory.setValue(initCfg.maxMemoryMB);
+            contents.optMinMemory.setValue(Math.max(256, Math.min(initCfg.minMemoryMB, totalSystemMemoryMB)));
+            contents.optMaxMemory.setValue(Math.max(256, Math.min(initCfg.maxMemoryMB, totalSystemMemoryMB)));
             contents.optGC.setModel(new GCComboModel());
             contents.optGC.setSelectedItem(initCfg.garbageCollector);
             contents.optCustom.getDocument()
@@ -322,15 +341,20 @@ public class RelauncherUserInterface {
     private static void refreshJavaInstalls(SettingsDialog contents) {
         final DefaultComboBoxModel<String> model = (DefaultComboBoxModel<String>) contents.comboJavaExecutable
             .getModel();
-        final String oldSelection = Objects.toString(model.getSelectedItem());
+        final String oldSelection = Objects.toString(model.getSelectedItem(), null);
         final List<Path> validInstalls = JvmLocator.detectJavaInstalls(comboToList(model));
         model.removeAllElements();
+        boolean matched = false;
         for (final Path p : validInstalls) {
             final String pString = p.toString();
             model.addElement(pString);
-            if (pString.equals(oldSelection)) {
+            if (oldSelection != null && pString.equals(oldSelection)) {
                 model.setSelectedItem(pString);
+                matched = true;
             }
+        }
+        if (!matched && model.getSize() > 0) {
+            model.setSelectedIndex(0);
         }
     }
 

@@ -1,12 +1,15 @@
 package me.eigenraven.lwjgl3ify.relauncher;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,10 +36,18 @@ public final class JvmLocator {
     public static List<Path> detectJavaInstalls(List<String> cache) {
         final ArrayList<Path> out = new ArrayList<>();
 
-        for (final String cacheEntry : cache) {
-            final Path p = Paths.get(cacheEntry);
-            if (Files.isRegularFile(p)) {
-                out.add(p);
+        if (cache != null) {
+            for (final String cacheEntry : cache) {
+                if (cacheEntry == null || cacheEntry.trim()
+                    .isEmpty()) {
+                    continue;
+                }
+                try {
+                    final Path p = Paths.get(cacheEntry);
+                    if (Files.isRegularFile(p)) {
+                        out.add(p);
+                    }
+                } catch (InvalidPathException ignored) {}
             }
         }
 
@@ -60,7 +71,12 @@ public final class JvmLocator {
             try {
                 searchWindowsRegistry(out);
             } catch (Throwable t) {
-                Relauncher.logger.warn("Could not scan JVM homes", t);
+                Relauncher.logger.warn("Could not scan Windows registry for JVM homes", t);
+            }
+            try {
+                searchWindowsDirs(out);
+            } catch (Throwable t) {
+                Relauncher.logger.warn("Could not scan Windows JVM directories", t);
             }
         }
 
@@ -77,7 +93,15 @@ public final class JvmLocator {
     // Finds subdirectories with bin/java executables
     private static void searchDirs(List<Path> out, String... dirs) {
         for (final String dir : dirs) {
-            final Path path = Paths.get(dir);
+            if (dir == null || dir.isEmpty()) {
+                continue;
+            }
+            final Path path;
+            try {
+                path = Paths.get(dir);
+            } catch (InvalidPathException e) {
+                continue;
+            }
             if (!Files.isDirectory(path)) {
                 continue;
             }
@@ -96,6 +120,25 @@ public final class JvmLocator {
                 // ignored
             }
         }
+    }
+
+    private static void searchWindowsDirs(List<Path> out) {
+        final List<String> bases = new ArrayList<>();
+        String progFiles = System.getenv("ProgramFiles");
+        if (progFiles != null && !progFiles.isEmpty()) {
+            bases.add(progFiles + "\\Java");
+            bases.add(progFiles + "\\Eclipse Adoptium");
+            bases.add(progFiles + "\\Eclipse Foundation");
+            bases.add(progFiles + "\\Microsoft");
+            bases.add(progFiles + "\\Zulu");
+            bases.add(progFiles + "\\BellSoft");
+            bases.add(progFiles + "\\Amazon Corretto");
+        }
+        String progFilesX86 = System.getenv("ProgramFiles(x86)");
+        if (progFilesX86 != null && !progFilesX86.isEmpty()) {
+            bases.add(progFilesX86 + "\\Java");
+        }
+        searchDirs(out, bases.toArray(new String[0]));
     }
 
     private static void searchLinuxDirs(List<Path> out) {
@@ -124,8 +167,15 @@ public final class JvmLocator {
     private static void searchWindowsRegistry(List<Path> out) {
         // OpenJDK candidates
         final List<String> javaHomes = new ArrayList<>();
-        Stream.of("SOFTWARE\\AdoptOpenJDK\\JDK", "SOFTWARE\\Eclipse Adoptium\\JDK", "SOFTWARE\\Eclipse Foundation\\JDK")
+        Stream.of(
+            "SOFTWARE\\AdoptOpenJDK\\JDK",
+            "SOFTWARE\\AdoptOpenJDK\\JRE",
+            "SOFTWARE\\Eclipse Adoptium\\JDK",
+            "SOFTWARE\\Eclipse Adoptium\\JRE",
+            "SOFTWARE\\Eclipse Foundation\\JDK")
             .forEach(p -> javaHomes.addAll(scanRegistryJvms(p, "\\hotspot\\MSI", "Path")));
+        Stream.of("SOFTWARE\\Microsoft\\JDK", "SOFTWARE\\BellSoft\\Liberica JDK", "SOFTWARE\\Azul Systems\\Zulu")
+            .forEach(p -> javaHomes.addAll(scanRegistryJvms(p, "", "Path")));
         // Other JDKs
         Stream
             .of(
@@ -136,16 +186,23 @@ public final class JvmLocator {
                 "SOFTWARE\\Wow6432Node\\JavaSoft\\Java Runtime Environment")
             .forEach(p -> javaHomes.addAll(scanRegistryJvms(p, "", "JavaHome")));
         for (final String javaHome : javaHomes) {
-            final Path binJava = BIN_JAVA_RESOLVER.apply(Paths.get(javaHome));
-            if (Files.isRegularFile(binJava)) {
-                out.add(binJava);
+            if (javaHome == null || javaHome.trim()
+                .isEmpty()) {
+                continue;
             }
+            try {
+                final Path binJava = BIN_JAVA_RESOLVER.apply(Paths.get(javaHome));
+                if (Files.isRegularFile(binJava)) {
+                    out.add(binJava);
+                }
+            } catch (InvalidPathException ignored) {}
         }
     }
 
     private static List<String> scanRegistryJvms(String sdkSubkey, String path, String value) {
         return getRegistrySubkeys("HKLM\\" + sdkSubkey).stream()
             .map(withVersion -> getRegistryKey(withVersion + path, value))
+            .filter(Objects::nonNull)
             .collect(Collectors.toList());
     }
 
@@ -208,13 +265,21 @@ public final class JvmLocator {
             pb.environment()
                 .remove("JAVA_VERSION");
             final Process p = pb.start();
-            String stdout = IOUtils.toString(p.getInputStream()) + "\n" + IOUtils.toString(p.getErrorStream());
+            String stdout;
+            try (java.io.InputStream is = p.getInputStream(); java.io.InputStream es = p.getErrorStream()) {
+                stdout = IOUtils.toString(is, StandardCharsets.UTF_8) + "\n"
+                    + IOUtils.toString(es, StandardCharsets.UTF_8);
+            }
             final int ec = p.waitFor();
             if (ec != 0) {
                 return "";
             }
             return stdout.trim();
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException e) {
+            return "";
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                .interrupt();
             return "";
         }
     }

@@ -117,7 +117,7 @@
     "id": "1.7.10-Forge10.13.4.1614-1.7.10-lwjgl3ify-@version@",
     "javaVersion": {
         "component": "java-runtime-epsilon",
-        "majorVersion": 25
+        "majorVersion": 27
     },
     "libraries": [
         {
@@ -495,7 +495,7 @@
                 "artifact": {
                     "sha1": "@patchesJarHash@",
                     "size": @patchesJarSize@,
-                    "url": "https://nexus.gtnewhorizons.com/repository/public/com/github/GTNewHorizons/lwjgl3ify/@version@/lwjgl3ify-@version@-forgePatches.jar"
+                    "url": "https://github.com/Max-Haswell/LWJGL3ify/releases/download/@releaseTag@/lwjgl3ify-@version@-forgePatches.jar"
                 }
             },
             "name": "com.github.GTNewHorizons:lwjgl3ify:@version@:forgePatches"

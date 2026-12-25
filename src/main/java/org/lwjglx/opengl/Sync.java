@@ -44,7 +44,7 @@ class Sync {
      *
      * @param fps - the desired frame rate, in frames per second
      */
-    public static void sync(int fps) {
+    public static synchronized void sync(int fps) {
         if (fps <= 0) return;
         if (!initialised) initialise();
 
@@ -64,7 +64,7 @@ class Sync {
                 yieldDurations.add((t1 = getTime()) - t0); // update average yield time
             }
         } catch (InterruptedException e) {
-
+            Thread.currentThread().interrupt();
         }
 
         // schedule next frame, drop frame(s) if already too late for next frame
@@ -77,7 +77,7 @@ class Sync {
      *
      * If running on windows it will start the sleep timer fix.
      */
-    private static void initialise() {
+    private static synchronized void initialise() {
         initialised = true;
 
         sleepDurations.init(1000 * 1000);
@@ -87,7 +87,7 @@ class Sync {
 
         String osName = System.getProperty("os.name");
 
-        if (osName.startsWith("Win")) {
+        if (osName != null && osName.startsWith("Win")) {
             // On windows the sleep functions can be highly inaccurate by
             // over 10ms making in unusable. However it can be forced to
             // be a bit more accurate by running a separate sleeping daemon
@@ -95,6 +95,8 @@ class Sync {
             Thread timerAccuracyThread = new Thread(() -> {
                 try {
                     Thread.sleep(Long.MAX_VALUE);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                 } catch (Exception e) {}
             });
 

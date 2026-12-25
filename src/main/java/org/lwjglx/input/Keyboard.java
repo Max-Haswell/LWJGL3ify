@@ -171,7 +171,7 @@ public class Keyboard {
 
     public static final int keyCount;
 
-    public static ByteBuffer sdlKeyPressedArray;
+    public static volatile ByteBuffer sdlKeyPressedArray;
 
     private static final TIntObjectHashMap<String> keyMap = new TIntObjectHashMap<>(512, 0.5f);
     private static final TObjectIntHashMap<String> reverseKeyMap = new TObjectIntHashMap<>(512, 0.5f, -1);
@@ -189,11 +189,12 @@ public class Keyboard {
         }
     }
 
-    private static boolean doRepeatEvents = false;
+    private static volatile boolean doRepeatEvents = false;
 
     public static final int KEYBOARD_SIZE = Short.MAX_VALUE;
     public static Queue<KeyEvent> eventQueue = new ArrayBlockingQueue<>(256);
     private static final String[] unlocalizedKeyNameMiniLut = new String[Short.MAX_VALUE];
+    private static final KeyEvent EMPTY_KEY_EVENT = new KeyEvent(0, 0, '\0', KeyState.RELEASE, 0L);
 
     static {
         // Use reflection to find out key names
@@ -230,11 +231,41 @@ public class Keyboard {
 
     /** Populates the key name->index lookup table with the current keyboard layout based names. */
     public static void populateKeyLookupTables() {
-        keyMap.clear();
-        reverseKeyMap.clear();
-        for (int key = 0; key <= 255; key++) {
-            getKeyName(key);
+        synchronized (Keyboard.class) {
+            keyMap.clear();
+            reverseKeyMap.clear();
+            for (int key = 0; key <= 255; key++) {
+                getKeyName(key);
+            }
+            // Restore non-scancode constant key names (e.g. LSHIFT, LCONTROL, LMENU, LMETA, ESCAPE, HOME, ...)
+            Field[] fields = Keyboard.class.getFields();
+            try {
+                for (Field field : fields) {
+                    if (Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers())
+                        && Modifier.isFinal(field.getModifiers())
+                        && field.getType().equals(int.class)
+                        && field.getName().startsWith("KEY_")
+                        && !field.getName().endsWith("WIN")) {
+                        int key = field.getInt(null);
+                        String name = field.getName().substring(4);
+                        if (reverseKeyMap.get(name) == -1) {
+                            reverseKeyMap.put(name, key);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
         }
+    }
+
+    private static void enqueueEventSafe(KeyEvent event) {
+        while (!eventQueue.offer(event)) {
+            if (eventQueue.size() <= 1) {
+                break;
+            }
+            // Drop oldest queued event so key releases and new input are never lost
+            eventQueue.poll();
+        }
+        eventQueue.offer(event);
     }
 
     public static void addRawKeyEvent(KeyEvent event) {
@@ -251,9 +282,7 @@ public class Keyboard {
                 java.awt.event.KeyEvent.getKeyText(KeyCodes.lwjglToAwt(event.key)),
                 (event.key >= 32 && event.key < 127) ? (event.key) : '?');
         }
-        try {
-            eventQueue.add(event);
-        } catch (IllegalStateException ignored) {}
+        enqueueEventSafe(event);
     }
 
     public static void addSdlKeyEvent(int key, int scancode, InputEvents.KeyAction action, int mods, int c,
@@ -271,23 +300,33 @@ public class Keyboard {
         if (Config.DEBUG_PRINT_KEY_EVENTS) {
             Lwjgl3ify.LOG.info("[DEBUG-KEY-QUEUE] queued char virtual keypress codepoint:{} char:{}", c, c);
         }
-        try {
-            eventQueue.add(new KeyEvent(KEY_NONE, KEY_NONE, c, KeyState.PRESS, Sys.getNanoTime()));
-        } catch (IllegalStateException ignored) {}
+        enqueueEventSafe(new KeyEvent(KEY_NONE, KEY_NONE, c, KeyState.PRESS, Sys.getNanoTime()));
     }
 
     public static void create() {}
 
     public static boolean isKeyDown(int key) {
         final ByteBuffer array = sdlKeyPressedArray;
-        if (key == KEY_NONE || array == null) {
+        if (key == KEY_NONE) {
             return false;
         }
         final int sdlScancode = KeyCodes.lwjglToSdlScancode(key);
-        if (sdlScancode <= 0 || sdlScancode >= array.limit()) {
-            return false;
+        if (array != null && sdlScancode > 0 && sdlScancode < array.limit() && array.get(sdlScancode) != 0) {
+            return true;
         }
-        return array.get(sdlScancode) != 0;
+        // Fallback to SDL modifier state for modifier keys (fixes missed modifier state on Windows SDL3)
+        final int modState = SDL_GetModState();
+        return switch (key) {
+            case KEY_LSHIFT -> (modState & SDL_KMOD_LSHIFT) != 0;
+            case KEY_RSHIFT -> (modState & SDL_KMOD_RSHIFT) != 0;
+            case KEY_LCONTROL -> (modState & SDL_KMOD_LCTRL) != 0;
+            case KEY_RCONTROL -> (modState & SDL_KMOD_RCTRL) != 0;
+            case KEY_LMENU -> (modState & SDL_KMOD_LALT) != 0;
+            case KEY_RMENU -> (modState & SDL_KMOD_RALT) != 0;
+            case KEY_LMETA -> (modState & SDL_KMOD_LGUI) != 0;
+            case KEY_RMETA -> (modState & SDL_KMOD_RGUI) != 0;
+            default -> false;
+        };
     }
 
     public static void poll() {
@@ -310,40 +349,45 @@ public class Keyboard {
         return eventQueue.size();
     }
 
+    private static KeyEvent peekCurrentEvent() {
+        final KeyEvent ev = eventQueue.peek();
+        return ev != null ? ev : EMPTY_KEY_EVENT;
+    }
+
     public static boolean isRepeatEvent() {
-        return eventQueue.peek().state == KeyState.REPEAT;
+        return peekCurrentEvent().state == KeyState.REPEAT;
     }
 
     public static boolean next() {
         boolean next = eventQueue.size() > 1;
         if (next) {
-            eventQueue.remove();
+            eventQueue.poll();
         }
         return next;
     }
 
     public static int getEventKey() {
-        return eventQueue.peek().key;
+        return peekCurrentEvent().key;
     }
 
     public static int lwjgl3ify$getEventKeyNonScancode() {
-        return eventQueue.peek().keyNonScancode;
+        return peekCurrentEvent().keyNonScancode;
     }
 
     public static char getEventCharacter() {
-        return (char) eventQueue.peek().codepoint;
+        return (char) peekCurrentEvent().codepoint;
     }
 
     public static int lwjgl3ify$getEventCodePoint() {
-        return eventQueue.peek().codepoint;
+        return peekCurrentEvent().codepoint;
     }
 
     public static boolean getEventKeyState() {
-        return eventQueue.peek().state.isPressed;
+        return peekCurrentEvent().state.isPressed;
     }
 
     public static long getEventNanoseconds() {
-        return eventQueue.peek().nano;
+        return peekCurrentEvent().nano;
     }
 
     public static String getKeyName(int key) {
@@ -385,14 +429,18 @@ public class Keyboard {
     }
 
     public static synchronized int getKeyIndex(String keyName) {
-        if (keyName.equals("NONE")) {
+        if (keyName == null || keyName.isEmpty() || keyName.equals("NONE")) {
             return KEY_NONE;
         }
 
         int ret = reverseKeyMap.get(keyName);
         if (ret == -1) {
-            if (keyName.matches("Key -?[0-9]+]")) {
-                return Integer.parseInt(StringUtils.removeStart(keyName, "Key "));
+            if (keyName.matches("Key -?[0-9]+")) {
+                try {
+                    return Integer.parseInt(StringUtils.removeStart(keyName, "Key "));
+                } catch (NumberFormatException e) {
+                    return KEY_NONE;
+                }
             }
             return KEY_NONE;
         } else return ret;

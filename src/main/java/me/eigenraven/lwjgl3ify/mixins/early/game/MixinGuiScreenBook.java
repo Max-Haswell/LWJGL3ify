@@ -33,14 +33,20 @@ public class MixinGuiScreenBook implements InputEvents.KeyboardListener {
         method = "keyTypedInBook",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/util/ChatAllowedCharacters;isAllowedCharacter(C)Z"))
     private boolean lwjgl3ify$denyStandardTextInput(char character) {
-        // Inject queued IME text input
+        // Inject queued IME text input; allow vanilla input if SDL text input is inactive
+        if (!TextFieldHandler.isTextInputActive()) {
+            return ChatAllowedCharacters.isAllowedCharacter(character);
+        }
         return false;
     }
 
     @Override
     public void onTextEvent(InputEvents.TextEvent event) {
+        if (!TextFieldHandler.isTextInputActive() || event == null || event.text == null || event.text.isEmpty()) {
+            return;
+        }
         final String toAppend = event.text;
-        if (!event.text.chars()
+        if (!toAppend.codePoints()
             .allMatch(chr -> ChatAllowedCharacters.isAllowedCharacter((char) chr))) {
             return;
         }

@@ -1,18 +1,20 @@
 package me.eigenraven.lwjgl3ify.api;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 import me.eigenraven.lwjgl3ify.Lwjgl3ify;
 
-@SuppressWarnings({ "ForLoopReplaceableByForEach", "unused" })
+@SuppressWarnings("unused")
 public class DisplayEvents {
 
-    private static final ArrayList<Consumer<DisplayWindowContext>> preWindowCreateListeners = new ArrayList<>();
-    private static final ArrayList<Consumer<DisplayWindowContext>> postWindowCreateListeners = new ArrayList<>();
-    private static final ArrayList<Consumer<SwapchainInvalidatingChange>> preSwapchainInvalidatingChangeListeners = new ArrayList<>();
+    private static final List<Consumer<DisplayWindowContext>> preWindowCreateListeners = new CopyOnWriteArrayList<>();
+    private static final List<Consumer<DisplayWindowContext>> postWindowCreateListeners = new CopyOnWriteArrayList<>();
+    private static final List<Consumer<SwapchainInvalidatingChange>> preSwapchainInvalidatingChangeListeners = new CopyOnWriteArrayList<>();
 
-    private static boolean createGLContext = true;
+    private static volatile boolean createGLContext = true;
 
     /** Set before {@code Display.create}; when false no GL context is made and the caller claims the window. */
     public static void setCreateGLContext(boolean enabled) {
@@ -24,11 +26,15 @@ public class DisplayEvents {
     }
 
     public static void addPreWindowCreateListener(Consumer<DisplayWindowContext> listener) {
-        preWindowCreateListeners.add(listener);
+        if (listener != null) {
+            preWindowCreateListeners.add(listener);
+        }
     }
 
     public static void addPostWindowCreateListener(Consumer<DisplayWindowContext> listener) {
-        postWindowCreateListeners.add(listener);
+        if (listener != null) {
+            postWindowCreateListeners.add(listener);
+        }
     }
 
     /**
@@ -36,7 +42,9 @@ public class DisplayEvents {
      * Not fired from create/destroy - use the window create listeners for those.
      */
     public static void addPreSwapchainInvalidatingChangeListener(Consumer<SwapchainInvalidatingChange> listener) {
-        preSwapchainInvalidatingChangeListeners.add(listener);
+        if (listener != null) {
+            preSwapchainInvalidatingChangeListeners.add(listener);
+        }
     }
 
     public static void firePreWindowCreate(DisplayWindowContext ctx) {
@@ -51,13 +59,23 @@ public class DisplayEvents {
         fire(preSwapchainInvalidatingChangeListeners, change);
     }
 
-    private static <T> void fire(ArrayList<Consumer<T>> listeners, T event) {
-        for (int i = 0; i < listeners.size(); i++) {
+    private static <T> void fire(List<Consumer<T>> listeners, T event) {
+        if (event == null) {
+            return;
+        }
+        final List<Consumer<T>> snapshot = new ArrayList<>(listeners);
+        for (Consumer<T> listener : snapshot) {
+            if (listener == null) {
+                continue;
+            }
             try {
-                listeners.get(i)
-                    .accept(event);
+                listener.accept(event);
             } catch (Throwable t) {
-                Lwjgl3ify.LOG.error("Display event listener error", t);
+                if (Lwjgl3ify.LOG != null) {
+                    Lwjgl3ify.LOG.error("Display event listener error", t);
+                } else {
+                    t.printStackTrace();
+                }
             }
         }
     }

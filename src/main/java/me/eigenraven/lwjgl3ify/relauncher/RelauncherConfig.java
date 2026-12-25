@@ -2,9 +2,11 @@ package me.eigenraven.lwjgl3ify.relauncher;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -13,6 +15,7 @@ import net.minecraft.launchwrapper.Launch;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 
 public class RelauncherConfig {
 
@@ -55,6 +58,10 @@ public class RelauncherConfig {
         public boolean rfbDumpPerTransformer = false;
 
         public void setCustomOptionsFromQuotedString(final String input) {
+            if (input == null) {
+                this.customOptions = new String[0];
+                return;
+            }
             final List<String> tokens = new ArrayList<>();
             final StringBuilder tokenBuilder = new StringBuilder();
             boolean inQuotes = false;
@@ -84,7 +91,13 @@ public class RelauncherConfig {
 
         public String customOptionsToQuotedString() {
             final StringBuilder out = new StringBuilder();
+            if (this.customOptions == null) {
+                return "";
+            }
             for (final String arg : this.customOptions) {
+                if (arg == null) {
+                    continue;
+                }
                 final String escaped = arg.replace("\\", "\\\\")
                     .replace("\"", "\\\"");
                 if (escaped.chars()
@@ -101,14 +114,26 @@ public class RelauncherConfig {
         }
 
         public List<String> toJvmArgs() {
+            return toJvmArgs(-1);
+        }
+
+        public List<String> toJvmArgs(int javaMajorVersion) {
             final List<String> out = new ArrayList<>();
-            if (minMemoryMB > 0) {
-                out.add("-Xms" + minMemoryMB + "M");
+            final int effMin = Math.max(0, minMemoryMB);
+            final int effMax = Math.max(effMin, maxMemoryMB);
+            if (effMin > 0) {
+                out.add("-Xms" + effMin + "M");
             }
-            if (maxMemoryMB > 0) {
-                out.add("-Xmx" + maxMemoryMB + "M");
+            if (effMax > 0) {
+                out.add("-Xmx" + effMax + "M");
             }
-            out.addAll(Arrays.asList(garbageCollector.FLAGS));
+            final GCOption gc = garbageCollector != null ? garbageCollector : GCOption.G1GC;
+            if (gc == GCOption.GenerationalZGC && javaMajorVersion >= 24) {
+                // JDK 24 removed -XX:+ZGenerational; ZGC is generational by default
+                out.add("-XX:+UseZGC");
+            } else {
+                out.addAll(Arrays.asList(gc.FLAGS));
+            }
             if (allowDebugger) {
                 out.add(
                     "-agentlib:jdwp=transport=dt_socket,server=y,suspend=" + (waitForDebugger ? 'y' : 'n')
@@ -132,12 +157,14 @@ public class RelauncherConfig {
             if (rfbDumpPerTransformer) {
                 out.add("-Drfb.dumpLoadedClassesPerTransformer=true");
             }
-            for (final String arg : customOptions) {
-                if (arg == null || arg.trim()
-                    .isEmpty()) {
-                    continue;
+            if (customOptions != null) {
+                for (final String arg : customOptions) {
+                    if (arg == null || arg.trim()
+                        .isEmpty()) {
+                        continue;
+                    }
+                    out.add(arg.trim());
                 }
-                out.add(arg.trim());
             }
             return out;
         }
@@ -147,29 +174,60 @@ public class RelauncherConfig {
     private static final Gson gson = new GsonBuilder().setPrettyPrinting()
         .create();
 
-    public static void load() {
+    private static void sanitize(ConfigObject cfg) {
+        if (cfg == null) {
+            config = new ConfigObject();
+            cfg = config;
+        } else {
+            config = cfg;
+        }
+        if (cfg.javaInstallationsCache == null) {
+            cfg.javaInstallationsCache = new String[0];
+        }
+        if (cfg.customOptions == null) {
+            cfg.customOptions = new String[0];
+        }
+        if (cfg.garbageCollector == null) {
+            cfg.garbageCollector = GCOption.G1GC;
+        }
+        if (cfg.minMemoryMB < 0) {
+            cfg.minMemoryMB = 512;
+        }
+        if (cfg.maxMemoryMB < 0) {
+            cfg.maxMemoryMB = 4096;
+        }
+        if (cfg.maxMemoryMB > 0 && cfg.minMemoryMB > 0 && cfg.maxMemoryMB < cfg.minMemoryMB) {
+            cfg.maxMemoryMB = cfg.minMemoryMB;
+        }
+        if (cfg.javaInstallationsCache.length > 0) {
+            cfg.javaInstallation = Math.max(0, Math.min(cfg.javaInstallation, cfg.javaInstallationsCache.length - 1));
+        } else {
+            cfg.javaInstallation = 0;
+        }
+    }
+
+    public static synchronized void load() {
         final Path gamePath = (Launch.minecraftHome == null) ? Paths.get(".") : Launch.minecraftHome.toPath();
         final Path earlyConfigPath = gamePath.resolve("config")
             .resolve("lwjgl3ify-relauncher.json");
 
+        ConfigObject loaded = null;
         if (Files.exists(earlyConfigPath)) {
             try {
                 final String configContents = new String(Files.readAllBytes(earlyConfigPath), StandardCharsets.UTF_8);
-                config = gson.fromJson(configContents, ConfigObject.class);
-            } catch (IOException e) {
-                throw new RuntimeException(e);
+                loaded = gson.fromJson(configContents, ConfigObject.class);
+            } catch (IOException | JsonParseException e) {
+                Relauncher.logger.warn("Failed to load {}, using default relauncher config", earlyConfigPath, e);
+                loaded = null;
             }
         }
 
-        if (config.javaInstallationsCache.length > 0) {
-            config.javaInstallation = Math
-                .max(0, Math.min(config.javaInstallation, config.javaInstallationsCache.length - 1));
-        }
-
+        sanitize(loaded);
         save();
     }
 
-    public static void save() {
+    public static synchronized void save() {
+        sanitize(config);
         final Path gamePath = (Launch.minecraftHome == null) ? Paths.get(".") : Launch.minecraftHome.toPath();
         final Path earlyConfigPath = gamePath.resolve("config")
             .resolve("lwjgl3ify-relauncher.json");
@@ -180,9 +238,16 @@ public class RelauncherConfig {
             if (!Files.isDirectory(earlyConfigPath.getParent())) {
                 Files.createDirectories(earlyConfigPath.getParent());
             }
-            Files.write(earlyConfigPath, jsonCfg.getBytes(StandardCharsets.UTF_8));
+            final Path tmpPath = earlyConfigPath.getParent()
+                .resolve("lwjgl3ify-relauncher.json.tmp");
+            Files.write(tmpPath, jsonCfg.getBytes(StandardCharsets.UTF_8));
+            try {
+                Files.move(tmpPath, earlyConfigPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmpPath, earlyConfigPath, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            Relauncher.logger.warn("Failed to save relauncher config to {}", earlyConfigPath, e);
         }
     }
 }

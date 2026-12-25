@@ -59,6 +59,7 @@ public class MixinGuiTextField implements GuiTextFieldExt {
             return;
         }
         if (nowFocused) {
+            TextFieldHandler.consumeTextBuffer();
             TextFieldHandler.beginTextInput();
         } else {
             TextFieldHandler.endTextInput(self);
@@ -71,9 +72,17 @@ public class MixinGuiTextField implements GuiTextFieldExt {
         slice = @Slice(
             from = @At(value = "INVOKE", target = "Lnet/minecraft/util/ChatAllowedCharacters;isAllowedCharacter(C)Z")))
     private void lwjgl3ify$denyStandardTextInput(GuiTextField instance, String s) {
-        // Inject queued IME text input
+        // Inject queued IME text input; fall back to standard text input if SDL text input is inactive
         final GuiTextField self = (GuiTextField) (Object) this;
-        self.writeText(TextFieldHandler.textBuffer.toString());
-        TextFieldHandler.textBuffer.delete(0, TextFieldHandler.textBuffer.length());
+        if (!TextFieldHandler.isTextInputActive()) {
+            if (s != null && !s.isEmpty()) {
+                self.writeText(s);
+            }
+            return;
+        }
+        final String queued = TextFieldHandler.consumeTextBuffer();
+        if (!queued.isEmpty()) {
+            self.writeText(queued);
+        }
     }
 }
