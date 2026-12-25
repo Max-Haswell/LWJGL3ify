@@ -53,7 +53,7 @@ jobs:
               tail -n 100 /tmp/setup-ci.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            tail -n 30 /tmp/setup-ci.log | tr -d '\r' | sed 's/%/%25/g' | cut -c1-400 | while IFS= read -r line; do
+            awk '/FAILURE:|What went wrong:|Caused by:|Could not |^> |error:|Error:/{show=1} show' /tmp/setup-ci.log | head -n 45 | tr -d '\r' | sed 's/%/%25/g' | cut -c1-400 | while IFS= read -r line; do
               [ -n "$line" ] && printf '::error::%s\n' "$line"
             done
             exit 1
@@ -70,7 +70,7 @@ jobs:
               tail -n 100 /tmp/build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            tail -n 30 /tmp/build.log | tr -d '\r' | sed 's/%/%25/g' | cut -c1-400 | while IFS= read -r line; do
+            awk '/FAILURE:|What went wrong:|Caused by:|Could not |^> |error:|Error:/{show=1} show' /tmp/build.log | head -n 45 | tr -d '\r' | sed 's/%/%25/g' | cut -c1-400 | while IFS= read -r line; do
               [ -n "$line" ] && printf '::error::%s\n' "$line"
             done
             exit 1
