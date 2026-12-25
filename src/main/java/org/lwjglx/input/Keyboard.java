@@ -1,6 +1,7 @@
 package org.lwjglx.input;
 
 import static org.lwjgl.sdl.SDLKeyboard.*;
+import static org.lwjgl.sdl.SDLKeycode.*;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;

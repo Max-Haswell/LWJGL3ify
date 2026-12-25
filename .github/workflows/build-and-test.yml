@@ -65,14 +65,24 @@ jobs:
           set -o pipefail
           ./gradlew --build-cache --stacktrace assemble build 2>&1 | tee /tmp/build.log || {
             {
-              echo "### build failure (last 100 lines)"
+              echo "### build failure (last 120 lines)"
               echo '```'
-              tail -n 100 /tmp/build.log
+              tail -n 120 /tmp/build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            awk '/FAILURE:|What went wrong:|Caused by:|Could not |^> |error:|Error:/{show=1} show' /tmp/build.log | head -n 45 | tr -d '\r' | sed 's/%/%25/g' | cut -c1-400 | while IFS= read -r line; do
-              [ -n "$line" ] && printf '::error::%s\n' "$line"
-            done
+            python3 - <<'PYEOF'
+import re
+lines = open('/tmp/build.log', errors='replace').read().replace('\r', '').splitlines()
+out = []
+for i, l in enumerate(lines):
+    if re.search(r'error:\s|cannot find symbol|location:|symbol:|What went wrong:|FAILURE:|^> |Execution failed|Compilation failed', l):
+        # Strip ANSI escapes
+        s = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', l).strip()
+        if s:
+            out.append(s[:400])
+for s in out[:50]:
+    print('::error::' + s.replace('%', '%25'))
+PYEOF
             exit 1
           }
 
