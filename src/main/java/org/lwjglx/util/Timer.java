@@ -131,17 +131,19 @@ public class Timer {
      * Get the next time update from the system's hires timer. This method should be called once per main loop
      * iteration; all timers are updated simultaneously from it.
      */
-    public static synchronized void tick() {
+    public static void tick() {
         currentTime = Sys.getTime();
 
-        // Periodically refresh the timer resolution:
-        queryCount++;
-        if (queryCount > QUERY_INTERVAL) {
+        // Periodically refresh the timer resolution without contending on a global monitor every frame
+        final int nextCount = queryCount + 1;
+        if (nextCount > QUERY_INTERVAL) {
             queryCount = 0;
             final long newRes = Sys.getTimerResolution();
-            if (newRes > 0L) {
+            if (newRes > 0L && newRes != resolution) {
                 resolution = newRes;
             }
+        } else {
+            queryCount = nextCount;
         }
     }
 

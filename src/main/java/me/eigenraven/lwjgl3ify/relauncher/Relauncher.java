@@ -30,7 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import net.minecraft.launchwrapper.Launch;
 
@@ -235,12 +234,16 @@ public class Relauncher {
                             && SHA256_HEX_PATTERN.matcher(cachedDigest)
                                 .matches()) {
                             final Path candidate = jarsDir.resolve("forgePatches-" + cachedDigest + ".jar");
-                            if (Files.isRegularFile(candidate) && Files.size(candidate) > 0L) {
-                                jarFile = candidate;
-                                logger.info(
-                                    "Using previously extracted bundled early classpath libraries from {}",
-                                    jarFile);
-                            }
+                            try {
+                                final BasicFileAttributes candidateAttrs = Files
+                                    .readAttributes(candidate, BasicFileAttributes.class);
+                                if (candidateAttrs.isRegularFile() && candidateAttrs.size() > 0L) {
+                                    jarFile = candidate;
+                                    logger.info(
+                                        "Using previously extracted bundled early classpath libraries from {}",
+                                        jarFile);
+                                }
+                            } catch (IOException ignored) {}
                         }
                     } catch (IOException ignored) {}
                 }
@@ -427,8 +430,8 @@ public class Relauncher {
     private static String probeCacheKey(String probePath) {
         try {
             final Path p = Paths.get(probePath);
-            if (Files.isRegularFile(p)) {
-                final BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class);
+            final BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class);
+            if (attrs.isRegularFile()) {
                 return probePath + "|" + attrs.size() + "|" + attrs.lastModifiedTime()
                     .toMillis();
             }
@@ -662,12 +665,11 @@ public class Relauncher {
             if (!RelauncherConfig.config.forwardLogs) {
                 cmd.add("-D" + RelauncherConfig.RELAUNCH_ARG_FILE_PROPERTY + "=" + argFile.toAbsolutePath());
             }
-            Files.write(
-                argFile,
-                cmd.stream()
-                    .map(Relauncher::quoteArgFileEntry)
-                    .collect(Collectors.toList()),
-                argFileCharset());
+            final List<String> quotedArgs = new ArrayList<>(cmd.size());
+            for (int i = 0; i < cmd.size(); i++) {
+                quotedArgs.add(quoteArgFileEntry(cmd.get(i)));
+            }
+            Files.write(argFile, quotedArgs, argFileCharset());
 
             final List<String> bootstrapCmd = new ArrayList<>();
             bootstrapCmd.add(javaPath);

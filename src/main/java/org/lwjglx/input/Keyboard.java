@@ -10,7 +10,6 @@ import java.util.Locale;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 
-import org.apache.commons.lang3.StringUtils;
 import org.lwjgl.sdl.SDLKeycode;
 import org.lwjgl.sdl.SDLScancode;
 import org.lwjglx.Sys;
@@ -548,7 +547,7 @@ public class Keyboard {
         if (ret == -1) {
             if (keyName.startsWith("Key ")) {
                 try {
-                    return Integer.parseInt(StringUtils.removeStart(keyName, "Key "));
+                    return Integer.parseInt(keyName.substring(4));
                 } catch (NumberFormatException e) {
                     return KEY_NONE;
                 }

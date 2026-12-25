@@ -10,6 +10,8 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 
+import javax.imageio.ImageIO;
+
 import org.apache.commons.io.IOUtils;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.sdl.SDLCPUInfo;
@@ -25,7 +27,9 @@ import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 public class NativeBackedImage extends BufferedImage implements AutoCloseable {
 
     private static volatile Boolean spngCpuSupported = null;
+    private static volatile boolean loggedFallback = false;
     private static final boolean IS_BIG_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN;
+    private static final ThreadLocal<byte[]> PNG_READ_SCRATCH = ThreadLocal.withInitial(() -> new byte[8192]);
 
     /**
      * Checks whether the host CPU supports the SSE4.2 / AVX / AVX2 instructions required by LWJGL's bundled libspng.
@@ -124,15 +128,27 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
         long rowPtr = basePtr + ((long) startX + (long) startY * this.width) * 4L;
 
         if (!IS_BIG_ENDIAN) {
-            for (int dy = 0; dy < h; dy++) {
-                int outIdx = offset + dy * scansize;
-                long pixelPtr = rowPtr;
-                for (int dx = 0; dx < w; dx++) {
+            if (startX == 0 && w == this.width && scansize == this.width) {
+                final int totalPixels = w * h;
+                long pixelPtr = basePtr + (long) startY * rowStrideBytes;
+                int outIdx = offset;
+                for (int i = 0; i < totalPixels; i++) {
                     final int color = MemoryUtil.memGetInt(pixelPtr);
                     rgbArray[outIdx++] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16) | ((color >>> 16) & 0x000000FF);
                     pixelPtr += 4L;
                 }
-                rowPtr += rowStrideBytes;
+            } else {
+                for (int dy = 0; dy < h; dy++) {
+                    int outIdx = offset + dy * scansize;
+                    long pixelPtr = rowPtr;
+                    for (int dx = 0; dx < w; dx++) {
+                        final int color = MemoryUtil.memGetInt(pixelPtr);
+                        rgbArray[outIdx++] = (color & 0xFF00FF00) | ((color & 0x000000FF) << 16)
+                            | ((color >>> 16) & 0x000000FF);
+                        pixelPtr += 4L;
+                    }
+                    rowPtr += rowStrideBytes;
+                }
             }
         } else {
             for (int dy = 0; dy < h; dy++) {
@@ -218,6 +234,94 @@ public class NativeBackedImage extends BufferedImage implements AutoCloseable {
             if (imgBuf != null) {
                 MemoryUtil.memFree(imgBuf);
             }
+        }
+    }
+
+    /**
+     * Fast PNG decode directly from an {@link InputStream} into a single native direct buffer without intermediate
+     * heap array copies. Falls back cleanly to {@link ImageIO#read(InputStream)} if libspng rejects a non-standard PNG.
+     */
+    public static BufferedImage decodePngFast(InputStream stream) throws IOException {
+        if (stream == null) {
+            throw new IOException("Null image stream");
+        }
+        if (!isSpngCpuSupported()) {
+            try {
+                return ImageIO.read(stream);
+            } finally {
+                IOUtils.closeQuietly(stream);
+            }
+        }
+        final long startNanos = StartupProfiler.isEnabled() ? System.nanoTime() : 0L;
+        ByteBuffer imgBuf = null;
+        boolean readCompleted = false;
+        try {
+            int allocSize = 4096;
+            try {
+                final int avail = stream.available();
+                if (avail > 0) {
+                    allocSize = Math.max(4096, Math.min(16 * 1024 * 1024, avail + 1));
+                }
+            } catch (IOException ignored) {}
+            imgBuf = MemoryUtil.memAlloc(allocSize);
+            final byte[] scratch = PNG_READ_SCRATCH.get();
+            while (true) {
+                final int read = stream.read(scratch, 0, scratch.length);
+                if (read <= 0) {
+                    break;
+                }
+                if (imgBuf.remaining() < read) {
+                    int newCap = Math.max(imgBuf.capacity() * 2, imgBuf.position() + read);
+                    if (newCap < 0 || newCap > Integer.MAX_VALUE - 8) {
+                        throw new IOException("PNG stream exceeds maximum buffer size");
+                    }
+                    imgBuf = MemoryUtil.memRealloc(imgBuf, newCap);
+                }
+                imgBuf.put(scratch, 0, read);
+            }
+            imgBuf.flip();
+            readCompleted = true;
+            if (!imgBuf.hasRemaining()) {
+                throw new IOException("Empty PNG data buffer");
+            }
+            return decodeDirectBuffer(imgBuf, startNanos);
+        } catch (Throwable spngError) {
+            if (readCompleted && imgBuf != null && imgBuf.hasRemaining()) {
+                if (!loggedFallback) {
+                    loggedFallback = true;
+                    Lwjgl3ify.LOG.warn(
+                        "libspng failed to decode a texture image ({}); falling back to standard ImageIO PNG decoding.",
+                        spngError.toString());
+                } else {
+                    Lwjgl3ify.LOG.debug("libspng failed to decode a texture image, falling back to ImageIO", spngError);
+                }
+                final int rem = imgBuf.remaining();
+                final byte[] fallbackBytes = new byte[rem];
+                imgBuf.get(fallbackBytes);
+                final BufferedImage fallback = ImageIO.read(new ByteArrayInputStream(fallbackBytes));
+                if (fallback == null) {
+                    if (spngError instanceof IOException ioe) {
+                        throw ioe;
+                    }
+                    if (spngError instanceof Error err) {
+                        throw err;
+                    }
+                    throw new RuntimeException(spngError);
+                }
+                return fallback;
+            }
+            if (spngError instanceof IOException ioe) {
+                throw ioe;
+            }
+            if (spngError instanceof Error err) {
+                throw err;
+            }
+            throw new RuntimeException(spngError);
+        } finally {
+            if (imgBuf != null) {
+                MemoryUtil.memFree(imgBuf);
+            }
+            IOUtils.closeQuietly(stream);
         }
     }
 

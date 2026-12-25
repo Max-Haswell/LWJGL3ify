@@ -31,25 +31,26 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
     /** Attribute to set to "true" on a JAR to skip class transforms from this transformer entirely */
     public static final Attributes.Name MANIFEST_SAFE_ATTRIBUTE = new Attributes.Name("Lwjgl3ify-Aware");
 
-    final String[] fromPrefixes = new String[] { "org/lwjgl/", "javax/xml/bind/", "java/util/jar/Pack200",
+    private static final String[] fromPrefixes = new String[] { "org/lwjgl/", "javax/xml/bind/", "java/util/jar/Pack200",
         "jdk/nashorn/", "javax/script/ScriptEngineManager", "com/mumfrey/liteloader/launch/ClassPathUtilities",
         "javax/activity/InvalidActivityException" };
-    final String[] toPrefixes = new String[] { "org/lwjglx/", "jakarta/xml/bind/",
+    private static final String[] toPrefixes = new String[] { "org/lwjglx/", "jakarta/xml/bind/",
         "me/eigenraven/lwjgl3ify/redirects/Pack200", "org/openjdk/nashorn/",
         "me/eigenraven/lwjgl3ify/redirects/ScriptEngineManager",
         "me/eigenraven/lwjgl3ify/redirects/LiteLoaderClassPathUtilities",
         "me/eigenraven/lwjgl3ify/redirects/InvalidActivityException" };
 
-    final BytePatternMatcher deprecatedClassMatcher = new BytePatternMatcher(
+    private final BytePatternMatcher deprecatedClassMatcher = new BytePatternMatcher(
         fromPrefixes,
         BytePatternMatcher.Mode.Contains);
     private final String[] excludedPackages;
 
     /** Pure JDK / standard library / framework prefixes that never reference redirected LWJGL2 / JAXB / Nashorn / LiteLoader types. */
-    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.internal.",
+    private static final String[] FAST_SKIP_PREFIXES = new String[] { "java.", "sun.", "jdk.",
         "org.objectweb.asm.", "org.apache.logging.log4j.", "com.google.gson.", "com.google.common.",
-        "org.spongepowered.asm.", "org.apache.commons.", "it.unimi.dsi.fastutil.", "gnu.trove.", "org.jetbrains.",
-        "org.slf4j." };
+        "com.google.errorprone.", "com.google.j2objc.", "com.ibm.icu.", "org.spongepowered.asm.",
+        "org.apache.commons.", "it.unimi.dsi.fastutil.", "gnu.trove.", "org.jetbrains.", "org.slf4j.",
+        "org.checkerframework.", "org.joml.", "org.yaml.snakeyaml.", "org.hotswap.agent." };
 
     private static final int MIN_PATTERN_LEN;
     /**
@@ -202,8 +203,12 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
 
     @Override
     public String map(String typeName) {
-        if (typeName == null) {
-            return null;
+        if (typeName == null || typeName.isEmpty()) {
+            return typeName;
+        }
+        final char first = typeName.charAt(0);
+        if (first != 'o' && first != 'j' && first != 'c') {
+            return typeName;
         }
         for (int pfx = 0; pfx < fromPrefixes.length; pfx++) {
             if (typeName.startsWith(fromPrefixes[pfx])) {
@@ -220,8 +225,12 @@ public class LwjglRedirectTransformer extends Remapper implements RfbClassTransf
 
         @Override
         public String map(String typeName) {
-            if (typeName == null) {
-                return null;
+            if (typeName == null || typeName.isEmpty()) {
+                return typeName;
+            }
+            final char first = typeName.charAt(0);
+            if (first != 'o' && first != 'j' && first != 'c') {
+                return typeName;
             }
             for (int pfx = 0; pfx < fromPrefixes.length; pfx++) {
                 if (typeName.startsWith(fromPrefixes[pfx])) {
