@@ -189,7 +189,7 @@ jobs:
         if: >-
           steps.ver.outputs.skip != 'true' &&
           vars.PUBLISH_MAVEN == 'true' &&
-          secrets.MAVEN_USER != ''
+          env.MAVEN_USER != ''
         continue-on-error: true
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -203,7 +203,7 @@ jobs:
         if: >-
           steps.ver.outputs.skip != 'true' &&
           vars.PUBLISH_MODRINTH == 'true' &&
-          secrets.MODRINTH_TOKEN != ''
+          env.MODRINTH_TOKEN != ''
         continue-on-error: true
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -215,7 +215,7 @@ jobs:
         if: >-
           steps.ver.outputs.skip != 'true' &&
           vars.PUBLISH_CURSEFORGE == 'true' &&
-          secrets.CURSEFORGE_TOKEN != ''
+          env.CURSEFORGE_TOKEN != ''
         continue-on-error: true
         env:
           VERSION: ${{ steps.ver.outputs.version }}
