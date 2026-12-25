@@ -106,12 +106,12 @@ jobs:
         run: |
           set -euo pipefail
           CHANGELOG_FILE="$(mktemp --suffix=.md)"
-          if ! gh api --method POST -H "Accept: application/vnd.github+json" \
-            "/repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-            -f tag_name="${RELEASE_TAG}" \
-            --jq '.body' > "${CHANGELOG_FILE}" 2>/dev/null; then
-            printf 'LWJGL3ify - %s\n' "${RELEASE_TAG}" > "${CHANGELOG_FILE}"
-          fi
+          PREV_TAG="$(git tag -l 'v*' --sort=-version:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
+          python3 .github/scripts/generate_release_notes.py \
+            "${RELEASE_TAG}" \
+            "${PREV_TAG}" \
+            "${GITHUB_REPOSITORY}" \
+            "${CHANGELOG_FILE}"
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release delete --yes "${RELEASE_TAG}"
           fi

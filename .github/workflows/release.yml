@@ -57,6 +57,7 @@ jobs:
           }
 
           RELEASE_TAG=""
+          PREV_TAG=""
           CREATE_TAG="false"
           SKIP="false"
 
@@ -68,9 +69,11 @@ jobs:
             else
               CREATE_TAG="true"
             fi
+            PREV_TAG="$(git tag -l 'v*' --sort=-version:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
           elif [[ "$REF_TYPE" == "tag" ]]; then
             RELEASE_TAG="${REF_NAME}"
             CREATE_TAG="false"
+            PREV_TAG="$(git tag -l 'v*' --sort=-version:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
             if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
               echo "GitHub Release ${RELEASE_TAG} already exists; skipping duplicate release."
               SKIP="true"
@@ -94,6 +97,9 @@ jobs:
               fi
             done <<< "$ALL_NAMES"
 
+            if (( MAX_N > 0 )); then
+              PREV_TAG="v${MAX_N}"
+            fi
             NEXT_N=$((MAX_N + 1))
             RELEASE_TAG="v${NEXT_N}"
             CREATE_TAG="true"
@@ -103,11 +109,12 @@ jobs:
           {
             echo "tag=${RELEASE_TAG}"
             echo "version=${MOD_VERSION}"
+            echo "prev_tag=${PREV_TAG}"
             echo "create_tag=${CREATE_TAG}"
             echo "skip=${SKIP}"
           } >> "${GITHUB_OUTPUT}"
 
-          echo "Release plan: tag=${RELEASE_TAG}, version=${MOD_VERSION}, create_tag=${CREATE_TAG}, skip=${SKIP}"
+          echo "Release plan: tag=${RELEASE_TAG}, version=${MOD_VERSION}, prev_tag=${PREV_TAG}, create_tag=${CREATE_TAG}, skip=${SKIP}"
 
       - name: Set up JDK 27
         if: steps.ver.outputs.skip != 'true'
@@ -177,20 +184,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          PREV_TAG: ${{ steps.ver.outputs.prev_tag }}
         run: |
           set -euo pipefail
           CHANGELOG_FILE="$(mktemp --suffix=.md)"
-          if ! gh api --method POST -H "Accept: application/vnd.github+json" \
-            "/repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-            -f tag_name="${RELEASE_TAG}" \
-            --jq '.body' > "${CHANGELOG_FILE}" 2>/dev/null; then
-            printf 'LWJGL3ify - %s\n' "${RELEASE_TAG}" > "${CHANGELOG_FILE}"
-          fi
-
+          python3 .github/scripts/generate_release_notes.py \
+            "${RELEASE_TAG}" \
+            "${PREV_TAG}" \
+            "${GITHUB_REPOSITORY}" \
+            "${CHANGELOG_FILE}"
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release delete --yes "${RELEASE_TAG}"
           fi
-
           gh release create "${RELEASE_TAG}" \
             --title "LWJGL3ify - ${RELEASE_TAG}" \
             --notes-file "${CHANGELOG_FILE}" \
