@@ -111,10 +111,12 @@ configurations {
 
 lateinit var hotswapSet: SourceSet
 lateinit var relauncherStubSet: SourceSet
+lateinit var liteloaderStubSet: SourceSet
 
 sourceSets {
     create("util")
     hotswapSet = create("hotswap")
+    liteloaderStubSet = create("liteloaderStub")
     relauncherStubSet = create("relauncherStub") {
         compileClasspath += forgePatchesEmbedded + configurations.shadowImplementation.get()
     }
@@ -122,10 +124,18 @@ sourceSets {
         java {
             srcDir("src/generated/java")
         }
+        compileClasspath += liteloaderStubSet.output
     }
 }
 
 tasks.named<JavaCompile>("compileJava").configure {
+    dependsOn(liteloaderStubSet.classesTaskName)
+    sourceCompatibility = JavaVersion.VERSION_17.majorVersion
+    targetCompatibility = JavaVersion.VERSION_17.majorVersion
+    options.release = 17
+}
+
+tasks.named<JavaCompile>(liteloaderStubSet.compileJavaTaskName).configure {
     sourceCompatibility = JavaVersion.VERSION_17.majorVersion
     targetCompatibility = JavaVersion.VERSION_17.majorVersion
     options.release = 17
@@ -531,10 +541,12 @@ tasks.register("runServer27") {
 }
 
 tasks.jar {
+    exclude("com/mumfrey/**")
     manifest.attributes.put("TweakClass", "me.eigenraven.lwjgl3ify.relauncher.Lwjgl3ifyRelauncherTweaker")
 }
 
 tasks.shadowJar {
+    exclude("com/mumfrey/**")
     manifest.attributes.put("TweakClass", "me.eigenraven.lwjgl3ify.relauncher.Lwjgl3ifyRelauncherTweaker")
 }
 
