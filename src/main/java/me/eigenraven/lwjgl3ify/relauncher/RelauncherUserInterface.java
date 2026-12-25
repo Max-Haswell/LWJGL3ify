@@ -2,6 +2,7 @@ package me.eigenraven.lwjgl3ify.relauncher;
 
 import java.awt.Dialog;
 import java.awt.Dimension;
+import java.awt.event.ItemEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -68,6 +69,13 @@ public class RelauncherUserInterface {
             if (System.getProperty("os.name")
                 .toLowerCase(Locale.ROOT)
                 .contains("linux")) {
+                final String waylandDisplay = System.getenv("WAYLAND_DISPLAY");
+                final String sessionType = System.getenv("XDG_SESSION_TYPE");
+                if ((waylandDisplay != null && !waylandDisplay.isEmpty())
+                    || "wayland".equalsIgnoreCase(sessionType)) {
+                    System.setProperty("_JAVA_AWT_WM_NONREPARENTING", "1");
+                    System.setProperty("sun.awt.noerasebackground", "true");
+                }
                 UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
             } else {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
@@ -241,8 +249,7 @@ public class RelauncherUserInterface {
             contents.optMaxMemory.setMajorTickSpacing(memTickSpacing);
 
             // Update labels
-            contents.labelMinJavaVer
-                .setText(String.format(contents.translations.getString(TranslationsBundle.KEY_MIN_MOD_JAVA), 27));
+            updateSelectedJavaVersionLabel(contents);
 
             // Set settings values
             final RelauncherConfig.ConfigObject initCfg = RelauncherConfig.config;
@@ -254,14 +261,24 @@ public class RelauncherUserInterface {
                 contents.comboJavaExecutable
                     .setSelectedIndex(Math.max(0, Math.min(initCfg.javaInstallation, modelJavaPaths.getSize() - 1)));
             }
+            contents.comboJavaExecutable.addActionListener(al -> updateSelectedJavaVersionLabel(contents));
             contents.optMinMemory.setValue(Math.max(256, Math.min(initCfg.minMemoryMB, totalSystemMemoryMB)));
             contents.optMaxMemory.setValue(Math.max(256, Math.min(initCfg.maxMemoryMB, totalSystemMemoryMB)));
             contents.optGC.setModel(new GCComboModel());
             contents.optGC.setSelectedItem(initCfg.garbageCollector);
+            contents.optMavenDownloadPath.setText(
+                initCfg.mavenDownloadPath != null && !initCfg.mavenDownloadPath.isEmpty() ? initCfg.mavenDownloadPath
+                    : relauncher.defaultMavenDownloadPath()
+                        .toAbsolutePath()
+                        .toString());
             contents.optCustom.getDocument()
                 .putProperty(DefaultEditorKit.EndOfLineStringProperty, "\n");
             contents.optCustom.setText(initCfg.customOptionsToQuotedString());
             contents.optForwardLogs.setSelected(initCfg.forwardLogs);
+            contents.optShowConsole.setSelected(initCfg.showConsole);
+            contents.optShowConsole.setEnabled(!contents.optForwardLogs.isSelected());
+            contents.optForwardLogs.addItemListener(
+                e -> { contents.optShowConsole.setEnabled(e.getStateChange() == ItemEvent.DESELECTED); });
             contents.optDebugAgent.setSelected(initCfg.allowDebugger);
             contents.optDebugSuspend.setSelected(initCfg.waitForDebugger);
             contents.optMixinDebug.setSelected(initCfg.mixinDebug);
@@ -276,6 +293,7 @@ public class RelauncherUserInterface {
             contents.optHideOnFutureLaunches.setVisible(false);
 
             refreshJavaInstalls(contents);
+            updateSelectedJavaVersionLabel(contents);
             saveConfig(contents);
 
             settingsDialog.addWindowListener(new WindowAdapter() {
@@ -288,6 +306,7 @@ public class RelauncherUserInterface {
 
             contents.buttonRefreshJavas.addActionListener(al -> {
                 refreshJavaInstalls(contents);
+                updateSelectedJavaVersionLabel(contents);
                 saveConfig(contents);
             });
 
@@ -326,6 +345,28 @@ public class RelauncherUserInterface {
                     model.addElement(path);
                     model.setSelectedItem(path);
                     refreshJavaInstalls(contents);
+                    updateSelectedJavaVersionLabel(contents);
+                }
+            });
+
+            contents.buttonBrowseMavenPath.addActionListener(al -> {
+                final JFileChooser dirChooser = new JFileChooser();
+                dirChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+                dirChooser.setDialogType(JFileChooser.OPEN_DIALOG);
+                dirChooser.setDialogTitle("Select library cache directory");
+                final String currentText = contents.optMavenDownloadPath.getText()
+                    .trim();
+                if (!currentText.isEmpty()) {
+                    final File currentDir = new File(currentText);
+                    if (currentDir.isDirectory()) {
+                        dirChooser.setCurrentDirectory(currentDir);
+                    }
+                }
+                final int result = dirChooser.showOpenDialog(settingsDialog);
+                if (result == JFileChooser.APPROVE_OPTION && dirChooser.getSelectedFile() != null) {
+                    contents.optMavenDownloadPath.setText(
+                        dirChooser.getSelectedFile()
+                            .getAbsolutePath());
                 }
             });
 
@@ -346,6 +387,43 @@ public class RelauncherUserInterface {
 
             settingsDialog.setVisible(true);
         });
+    }
+
+    private static void updateSelectedJavaVersionLabel(SettingsDialog contents) {
+        final String baseMinText = String.format(
+            contents.translations.getString(TranslationsBundle.KEY_MIN_MOD_JAVA),
+            27);
+        final Object selectedObj = contents.comboJavaExecutable.getSelectedItem();
+        final String selectedPath = selectedObj != null ? selectedObj.toString() : "";
+        if (selectedPath.isEmpty()) {
+            contents.labelMinJavaVer.setText(baseMinText);
+            return;
+        }
+        contents.labelMinJavaVer.setText(
+            baseMinText
+                + " | "
+                + String.format(
+                    contents.translations.getString(TranslationsBundle.KEY_SELECTED_JAVA_VERSION),
+                    "..."));
+        final Thread probeThread = new Thread(() -> {
+            final String detected = Relauncher.probeJavaVersionString(selectedPath);
+            final String display = detected != null ? detected
+                : contents.translations.getString(TranslationsBundle.KEY_SELECTED_JAVA_UNKNOWN);
+            SwingUtilities.invokeLater(() -> {
+                final Object currentObj = contents.comboJavaExecutable.getSelectedItem();
+                final String currentPath = currentObj != null ? currentObj.toString() : "";
+                if (selectedPath.equals(currentPath)) {
+                    contents.labelMinJavaVer.setText(
+                        baseMinText
+                            + " | "
+                            + String.format(
+                                contents.translations.getString(TranslationsBundle.KEY_SELECTED_JAVA_VERSION),
+                                display));
+                }
+            });
+        }, "Lwjgl3ify Java version probe");
+        probeThread.setDaemon(true);
+        probeThread.start();
     }
 
     private static void refreshJavaInstalls(SettingsDialog contents) {
@@ -376,10 +454,17 @@ public class RelauncherUserInterface {
         return out;
     }
 
-    private static void saveConfig(SettingsDialog contents) {
+    private void saveConfig(SettingsDialog contents) {
         final RelauncherConfig.ConfigObject initCfg = RelauncherConfig.config;
         initCfg.javaInstallationsCache = comboToList(contents.comboJavaExecutable.getModel()).toArray(new String[0]);
         initCfg.javaInstallation = contents.comboJavaExecutable.getSelectedIndex();
+        final String enteredMavenPath = contents.optMavenDownloadPath.getText()
+            .trim();
+        final String defaultMavenPath = relauncher.defaultMavenDownloadPath()
+            .toAbsolutePath()
+            .toString();
+        initCfg.mavenDownloadPath = enteredMavenPath.isEmpty() || enteredMavenPath.equals(defaultMavenPath) ? ""
+            : enteredMavenPath;
         initCfg.minMemoryMB = contents.optMinMemory.getValue();
         initCfg.maxMemoryMB = contents.optMaxMemory.getValue();
         initCfg.garbageCollector = (RelauncherConfig.GCOption) contents.optGC.getSelectedItem();
@@ -387,6 +472,7 @@ public class RelauncherUserInterface {
             contents.optCustom.getText()
                 .replace("\r\n", "\n"));
         initCfg.forwardLogs = contents.optForwardLogs.isSelected();
+        initCfg.showConsole = contents.optShowConsole.isSelected();
         initCfg.allowDebugger = contents.optDebugAgent.isSelected();
         initCfg.waitForDebugger = contents.optDebugSuspend.isSelected();
         initCfg.mixinDebug = contents.optMixinDebug.isSelected();

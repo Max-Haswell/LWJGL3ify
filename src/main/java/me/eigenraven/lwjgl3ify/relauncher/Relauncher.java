@@ -48,7 +48,7 @@ public class Relauncher {
         "native.", "com.sun.", "sun.", "awt.", "lwjgl3ify.", };
     static final String[] RECOMMENDED_JAVA_ARGS = Tags.RECOMMENDED_JAVA_ARGS.split("\t");
     final Path osCache;
-    final Path mavenDownloadPath;
+    Path mavenDownloadPath;
     final String[] args;
     final String gameVersion;
     final Downloader downloader;
@@ -99,13 +99,10 @@ public class Relauncher {
         }
         osCache = cacheDir;
 
-        final String mavenDownloadRoot = System.getProperty("lwjgl3ify.relauncher.mavenDownloadRoot", "");
-        final Path mavenDownloadPath;
-        if (mavenDownloadRoot.isEmpty()) {
-            mavenDownloadPath = osCache.resolve("maven");
-        } else {
-            mavenDownloadPath = Paths.get(mavenDownloadRoot);
-        }
+        // Load relauncher config BEFORE resolving mavenDownloadPath so a user-configured path takes effect (#185)
+        RelauncherConfig.load();
+
+        final Path mavenDownloadPath = resolveMavenDownloadPath();
         if (!Files.isDirectory(mavenDownloadPath)) {
             try {
                 Files.createDirectories(mavenDownloadPath);
@@ -116,7 +113,6 @@ public class Relauncher {
             }
         }
         this.mavenDownloadPath = mavenDownloadPath;
-        RelauncherConfig.load();
 
         this.gui = new RelauncherUserInterface(this);
 
@@ -131,6 +127,33 @@ public class Relauncher {
         }
     }
 
+    Path resolveMavenDownloadPath() {
+        final String propRoot = System.getProperty("lwjgl3ify.relauncher.mavenDownloadRoot", "")
+            .trim();
+        if (!propRoot.isEmpty()) {
+            try {
+                return Paths.get(propRoot);
+            } catch (InvalidPathException e) {
+                logger.warn("Invalid lwjgl3ify.relauncher.mavenDownloadRoot '{}', falling back to configured path", propRoot, e);
+            }
+        }
+        final String cfgRoot = RelauncherConfig.config != null && RelauncherConfig.config.mavenDownloadPath != null
+            ? RelauncherConfig.config.mavenDownloadPath.trim()
+            : "";
+        if (!cfgRoot.isEmpty()) {
+            try {
+                return Paths.get(cfgRoot);
+            } catch (InvalidPathException e) {
+                logger.warn("Invalid configured mavenDownloadPath '{}', falling back to default cache", cfgRoot, e);
+            }
+        }
+        return osCache.resolve("maven");
+    }
+
+    Path defaultMavenDownloadPath() {
+        return osCache.resolve("maven");
+    }
+
     public List<String> createClasspath() {
         final List<String> classpath = new ArrayList<>();
         try {
@@ -142,8 +165,8 @@ public class Relauncher {
                 forgePatchesData = IOUtils.toByteArray(fpStream);
             }
             final String forgePatchesDigest = DigestUtils.sha256Hex(forgePatchesData);
-            final Path jarsDir = mavenDownloadPath.getParent()
-                .resolve("jars");
+            final Path mavenParent = mavenDownloadPath.getParent();
+            final Path jarsDir = (mavenParent != null ? mavenParent : mavenDownloadPath).resolve("jars");
             Files.createDirectories(jarsDir);
             final Path jarFile = jarsDir.resolve("forgePatches-" + forgePatchesDigest + ".jar");
             if (!Files.exists(jarFile)) {
@@ -240,18 +263,24 @@ public class Relauncher {
         }
     }
 
-    static int probeTargetJavaMajorVersion(String javaPath) {
+    static String normalizeJavaProbeBinary(String javaPath) {
         String probePath = javaPath;
         if (probePath == null || probePath.isEmpty()) {
-            probePath = SystemUtils.IS_OS_WINDOWS ? "java" : "java";
-        } else if (SystemUtils.IS_OS_WINDOWS) {
+            return "java";
+        }
+        if (SystemUtils.IS_OS_WINDOWS) {
             String lower = probePath.toLowerCase(Locale.ROOT);
             if (lower.endsWith("javaw.exe")) {
-                probePath = probePath.substring(0, probePath.length() - "javaw.exe".length()) + "java.exe";
+                return probePath.substring(0, probePath.length() - "javaw.exe".length()) + "java.exe";
             } else if (lower.endsWith("javaw")) {
-                probePath = probePath.substring(0, probePath.length() - "javaw".length()) + "java";
+                return probePath.substring(0, probePath.length() - "javaw".length()) + "java";
             }
         }
+        return probePath;
+    }
+
+    static String probeJavaVersionOutput(String javaPath) {
+        final String probePath = normalizeJavaProbeBinary(javaPath);
         try {
             Process p = new ProcessBuilder(probePath, "-version")
                 .redirectErrorStream(true)
@@ -272,12 +301,43 @@ public class Relauncher {
             }
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
-                return -1;
+                return "";
             }
-            return parseJavaMajorVersion(baos.toString(StandardCharsets.UTF_8.name()));
+            return baos.toString(StandardCharsets.UTF_8.name());
         } catch (Throwable t) {
-            return -1;
+            return "";
         }
+    }
+
+    static int probeTargetJavaMajorVersion(String javaPath) {
+        return parseJavaMajorVersion(probeJavaVersionOutput(javaPath));
+    }
+
+    static String parseJavaVersionDisplay(String versionOutput) {
+        if (versionOutput == null || versionOutput.trim()
+            .isEmpty()) {
+            return null;
+        }
+        Matcher m = JAVA_VERSION_PATTERN.matcher(versionOutput);
+        if (m.find()) {
+            final String ver = m.group(0);
+            final int major = parseJavaMajorVersion(versionOutput);
+            if (major > 0) {
+                return "Java " + major + " (" + ver + ")";
+            }
+            return ver;
+        }
+        for (String line : versionOutput.split("\\r?\\n")) {
+            final String trimmed = line.trim();
+            if (!trimmed.isEmpty()) {
+                return trimmed;
+            }
+        }
+        return null;
+    }
+
+    public static String probeJavaVersionString(String javaPath) {
+        return parseJavaVersionDisplay(probeJavaVersionOutput(javaPath));
     }
 
     static void addRecommendedJavaArgsForVersion(List<String> cmd, int javaMajorVersion) {
@@ -308,6 +368,30 @@ public class Relauncher {
         if (!gui.runClicked) {
             runtimeExit(0);
             return;
+        }
+
+        // If the user changed the Maven download path in Settings, prepare it and download any missing libraries (#185)
+        final Path updatedMavenPath = resolveMavenDownloadPath();
+        if (!updatedMavenPath.equals(this.mavenDownloadPath)) {
+            if (!Files.isDirectory(updatedMavenPath)) {
+                Files.createDirectories(updatedMavenPath);
+            }
+            this.mavenDownloadPath = updatedMavenPath;
+            final Downloader updatedDownloader = new Downloader(updatedMavenPath);
+            updatedDownloader.loadTasks();
+            final int dlTasks = updatedDownloader.remainingTasks();
+            if (dlTasks > 0) {
+                logger.info("Downloading {} libraries into updated cache at {}", dlTasks, updatedMavenPath);
+                gui.downloadWithGui(updatedDownloader);
+            }
+            downloader.jarPaths()
+                .clear();
+            downloader.jarPaths()
+                .addAll(updatedDownloader.jarPaths());
+            downloader.nativePaths()
+                .clear();
+            downloader.nativePaths()
+                .addAll(updatedDownloader.nativePaths());
         }
 
         URL myJarUrl = Relauncher.class.getProtectionDomain()
@@ -424,13 +508,21 @@ public class Relauncher {
                 bootstrapCmd.add(forgePatchesJarPath + File.pathSeparator + myJarPath);
                 bootstrapCmd.add("me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain");
                 bootstrapCmd.add(Long.toString(getCurrentPid()));
-                bootstrapCmd.add("true");
+                bootstrapCmd.add(Boolean.toString(RelauncherConfig.config.showConsole));
                 bootstrapCmd.add(javaPath);
                 bootstrapCmd.add(argFile.toString());
             }
 
             final ProcessBuilder pb = new ProcessBuilder(bootstrapCmd);
             pb.inheritIO();
+            if (SystemUtils.IS_OS_LINUX || SystemUtils.IS_OS_FREE_BSD) {
+                final String waylandDisplay = System.getenv("WAYLAND_DISPLAY");
+                final String sessionType = System.getenv("XDG_SESSION_TYPE");
+                if ((waylandDisplay != null && !waylandDisplay.isEmpty()) || "wayland".equalsIgnoreCase(sessionType)) {
+                    pb.environment()
+                        .putIfAbsent("_JAVA_AWT_WM_NONREPARENTING", "1");
+                }
+            }
             if (!RelauncherConfig.config.forwardLogs) {
                 pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
             }

@@ -41,6 +41,7 @@ public class RelauncherConfig {
         // Basic
         public String[] javaInstallationsCache = new String[0];
         public int javaInstallation = 0;
+        public String mavenDownloadPath = "";
         public int minMemoryMB = 512;
         public int maxMemoryMB = 4096;
         public GCOption garbageCollector = GCOption.G1GC;
@@ -48,6 +49,7 @@ public class RelauncherConfig {
         public boolean hideSettingsOnLaunch = false;
         // Advanced
         public boolean forwardLogs = false;
+        public boolean showConsole = true;
         public boolean allowDebugger = false;
         public boolean waitForDebugger = false;
         public boolean mixinDebug = false;
@@ -198,6 +200,11 @@ public class RelauncherConfig {
         }
         if (cfg.customOptions == null) {
             cfg.customOptions = new String[0];
+        }
+        if (cfg.mavenDownloadPath == null) {
+            cfg.mavenDownloadPath = "";
+        } else {
+            cfg.mavenDownloadPath = cfg.mavenDownloadPath.trim();
         }
         if (cfg.garbageCollector == null) {
             cfg.garbageCollector = GCOption.G1GC;

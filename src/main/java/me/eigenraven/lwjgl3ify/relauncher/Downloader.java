@@ -118,6 +118,9 @@ public class Downloader {
                     }
                     final String elGav = elLibrary.getAsJsonPrimitive("name")
                         .getAsString();
+                    if (isBundledLwjgl3ifyArtifact(elGav)) {
+                        continue;
+                    }
                     if (elLibrary.has("downloads")) {
                         final JsonObject elDownloads = elLibrary.getAsJsonObject("downloads");
                         // URL artifact
@@ -302,6 +305,18 @@ public class Downloader {
         final DownloadTask task = new DownloadTask(url, sha1, path);
         tasks.add(task);
         return task;
+    }
+
+    private static boolean isBundledLwjgl3ifyArtifact(String elGav) {
+        if (elGav == null || elGav.isEmpty()) {
+            return false;
+        }
+        try {
+            final GavCoords gav = new GavCoords(elGav);
+            return "lwjgl3ify".equals(gav.mArtifact);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static boolean passesRules(final JsonObject library, final String os) {

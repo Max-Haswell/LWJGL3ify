@@ -18,15 +18,21 @@ public class TranslationsBundle extends ListResourceBundle {
     public static final String KEY_RUN_GAME = "runGame";
     public static final String KEY_JAVA_EXECUTABLE = "javaExecutable";
     public static final String KEY_MIN_MOD_JAVA = "minModJava";
+    public static final String KEY_SELECTED_JAVA_VERSION = "selectedJavaVersion";
+    public static final String KEY_SELECTED_JAVA_UNKNOWN = "selectedJavaUnknown";
     public static final String KEY_TAB_BASIC = "tabBasic";
     public static final String KEY_TAB_ADVANCED = "tabAdvanced";
     public static final String KEY_JAVA_OPTIONS = "javaOptions";
+    public static final String KEY_MAVEN_DOWNLOAD_PATH = "mavenDownloadPath";
+    public static final String KEY_MAVEN_DOWNLOAD_PATH_TIP = "mavenDownloadPathTip";
+    public static final String KEY_BROWSE = "browse";
     public static final String KEY_MIN_MEMORY_MB = "minMemoryMB";
     public static final String KEY_MAX_MEMORY_MB = "maxMemoryMB";
     public static final String KEY_GARBAGE_COLLECTOR = "garbageCollector";
     public static final String KEY_CUSTOM_OPTIONS = "customOptions";
     public static final String KEY_SKIP_IN_FUTURE = "skipInFuture";
     public static final String KEY_FORWARD_LOGS = "forwardLogs";
+    public static final String KEY_SHOW_CONSOLE = "showConsole";
     public static final String KEY_ALLOW_DEBUGGER = "allowDebugger";
     public static final String KEY_WAIT_FOR_DEBUGGER = "waitForDebugger";
     public static final String KEY_MIXIN_DEBUG = "mixinDebug";
@@ -36,6 +42,7 @@ public class TranslationsBundle extends ListResourceBundle {
     public static final String KEY_RFB_DUMP_CLASSES = "rfbDumpClasses";
     public static final String KEY_RFB_DUMP_CLASSES_PER_TRANSFORMER = "rfbDumpClassesPerTransformer";
     public static final String KEY_FORWARD_LOGS_TIP = "forwardLogsTip";
+    public static final String KEY_SHOW_CONSOLE_TIP = "showConsoleTip";
     public static final String KEY_PREVIEW_JAVA_OPTS = "previewJavaOpts";
 
     @Override
@@ -51,9 +58,14 @@ public class TranslationsBundle extends ListResourceBundle {
             { KEY_RUN_GAME, "Run" },
             { KEY_JAVA_EXECUTABLE, "Java executable: " },
             { KEY_MIN_MOD_JAVA, "Minimum Java version required by your mods: %s" },
+            { KEY_SELECTED_JAVA_VERSION, "Detected Java version: %s" },
+            { KEY_SELECTED_JAVA_UNKNOWN, "unknown" },
             { KEY_TAB_BASIC, "Basic" },
             { KEY_TAB_ADVANCED, "Advanced" },
             { KEY_JAVA_OPTIONS, "Java options: " },
+            { KEY_MAVEN_DOWNLOAD_PATH, "Library cache directory" },
+            { KEY_MAVEN_DOWNLOAD_PATH_TIP, "Optional custom directory for downloaded libraries (leave blank to use the default OS cache)" },
+            { KEY_BROWSE, "Browse..." },
             { KEY_MIN_MEMORY_MB, "Min memory [MB]" },
             { KEY_MAX_MEMORY_MB, "Max memory [MB]" },
             { KEY_GARBAGE_COLLECTOR, "Garbage collector" },
@@ -62,6 +74,8 @@ public class TranslationsBundle extends ListResourceBundle {
 
             { KEY_FORWARD_LOGS, "Forward logs to the parent launcher (uses more memory)" },
             { KEY_FORWARD_LOGS_TIP, "Requires you to keep running this old java instance in parallel with the new java instance, so if you didn't configure your launcher to use less memory, the game might use double the memory or more." },
+            { KEY_SHOW_CONSOLE, "Show the console" },
+            { KEY_SHOW_CONSOLE_TIP, "Not available if forwarding logs" },
             { KEY_ALLOW_DEBUGGER, "Allow attaching a debugger" },
             { KEY_WAIT_FOR_DEBUGGER, "Wait for debugger" },
             { KEY_MIXIN_DEBUG, "Mixin: Debug" },

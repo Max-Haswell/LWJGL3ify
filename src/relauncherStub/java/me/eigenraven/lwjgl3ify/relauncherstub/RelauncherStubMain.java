@@ -46,6 +46,15 @@ public class RelauncherStubMain {
         }
 
         final ProcessBuilder childBuilder = new ProcessBuilder(javaCmdline);
+        final String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        if (osName.contains("linux") || osName.contains("bsd")) {
+            final String waylandDisplay = System.getenv("WAYLAND_DISPLAY");
+            final String sessionType = System.getenv("XDG_SESSION_TYPE");
+            if ((waylandDisplay != null && !waylandDisplay.isEmpty()) || "wayland".equalsIgnoreCase(sessionType)) {
+                childBuilder.environment()
+                    .putIfAbsent("_JAVA_AWT_WM_NONREPARENTING", "1");
+            }
+        }
 
         if (showConsole) {
             childBuilder.redirectOutput(ProcessBuilder.Redirect.PIPE);
