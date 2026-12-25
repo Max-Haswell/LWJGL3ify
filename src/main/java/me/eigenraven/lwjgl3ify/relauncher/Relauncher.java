@@ -334,7 +334,10 @@ public class Relauncher {
         final String javaPath;
         if (javas == null || javaIdx < 0 || javaIdx >= javas.length || javas[javaIdx] == null
             || javas[javaIdx].isEmpty()) {
-            javaPath = SystemUtils.IS_OS_WINDOWS ? "javaw" : "java";
+            javaPath = ProcessHandle.current()
+                .info()
+                .command()
+                .orElse(SystemUtils.IS_OS_WINDOWS ? "javaw" : "java");
         } else {
             javaPath = javas[javaIdx];
         }

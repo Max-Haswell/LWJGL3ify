@@ -543,11 +543,15 @@ tasks.register("runServer27") {
 tasks.jar {
     exclude("com/mumfrey/**")
     manifest.attributes.put("TweakClass", "me.eigenraven.lwjgl3ify.relauncher.Lwjgl3ifyRelauncherTweaker")
+    manifest.attributes.put("Enable-Native-Access", "ALL-UNNAMED")
+    manifest.attributes.put("Enable-Final-Field-Mutation", "ALL-UNNAMED")
 }
 
 tasks.shadowJar {
     exclude("com/mumfrey/**")
     manifest.attributes.put("TweakClass", "me.eigenraven.lwjgl3ify.relauncher.Lwjgl3ifyRelauncherTweaker")
+    manifest.attributes.put("Enable-Native-Access", "ALL-UNNAMED")
+    manifest.attributes.put("Enable-Final-Field-Mutation", "ALL-UNNAMED")
 }
 
 apply(from = "repositories.gradle")
