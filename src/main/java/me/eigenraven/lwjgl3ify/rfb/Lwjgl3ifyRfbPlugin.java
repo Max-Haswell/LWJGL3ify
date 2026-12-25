@@ -17,7 +17,6 @@ import net.minecraft.launchwrapper.Launch;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import com.google.common.base.Throwables;
 import com.gtnewhorizons.retrofuturabootstrap.api.PluginContext;
 import com.gtnewhorizons.retrofuturabootstrap.api.RfbClassTransformer;
 import com.gtnewhorizons.retrofuturabootstrap.api.RfbPlugin;
@@ -44,7 +43,12 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
                 .findStatic(earlyConfig, "load", MethodType.methodType(void.class))
                 .invokeExact();
         } catch (Throwable e) {
-            Throwables.throwIfUnchecked(e);
+            if (e instanceof RuntimeException) {
+                throw (RuntimeException) e;
+            }
+            if (e instanceof Error) {
+                throw (Error) e;
+            }
             throw new RuntimeException(e);
         }
         verifyJavaVersion();

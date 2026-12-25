@@ -18,7 +18,6 @@ import java.util.function.LongSupplier;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.Platform;
 
-import com.google.common.base.Throwables;
 import com.gtnewhorizons.retrofuturabootstrap.MainStartOnFirstThread;
 
 /**
@@ -84,13 +83,22 @@ public class MainThreadExec {
         return new CallableWithClassLoader<>(callable);
     }
 
+    private static RuntimeException rethrow(Throwable t) {
+        if (t instanceof RuntimeException) {
+            throw (RuntimeException) t;
+        }
+        if (t instanceof Error) {
+            throw (Error) t;
+        }
+        return new RuntimeException(t);
+    }
+
     private static <V> V futureGet(Future<V> future) {
         try {
             return future.get();
         } catch (ExecutionException e) {
             final Throwable cause = e.getCause() != null ? e.getCause() : e;
-            Throwables.throwIfUnchecked(cause);
-            throw new RuntimeException(cause);
+            throw rethrow(cause);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while waiting for SDL main thread task", e);
@@ -124,8 +132,7 @@ public class MainThreadExec {
                 return futureGet(executor.submit(bindClassloader(r)));
             }
         } catch (Throwable t) {
-            Throwables.throwIfUnchecked(t);
-            throw new RuntimeException(t);
+            throw rethrow(t);
         }
     }
 

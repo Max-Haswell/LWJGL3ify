@@ -27,8 +27,6 @@ import net.minecraft.world.gen.structure.StructureStrongholdPieces.Stronghold.Do
 
 import org.apache.commons.lang3.ArrayUtils;
 
-import com.google.common.base.Throwables;
-
 import cpw.mods.fml.common.FMLLog;
 
 @SuppressWarnings("unused") // used from asm
@@ -109,7 +107,12 @@ public class EnumHelper {
         try {
             setFieldHandle.invokeExact(field, target, value);
         } catch (Throwable e) {
-            Throwables.throwIfUnchecked(e);
+            if (e instanceof RuntimeException) {
+                throw (RuntimeException) e;
+            }
+            if (e instanceof Error) {
+                throw (Error) e;
+            }
             throw new RuntimeException(e);
         }
     }

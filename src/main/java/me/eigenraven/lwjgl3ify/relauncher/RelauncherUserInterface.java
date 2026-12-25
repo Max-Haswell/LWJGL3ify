@@ -354,7 +354,7 @@ public class RelauncherUserInterface {
             }
         }
         if (!matched && model.getSize() > 0) {
-            model.setSelectedIndex(0);
+            model.setSelectedItem(model.getElementAt(0));
         }
     }
 
