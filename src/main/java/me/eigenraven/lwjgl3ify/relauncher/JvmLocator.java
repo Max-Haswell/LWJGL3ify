@@ -41,7 +41,7 @@ public final class JvmLocator {
 
     /** Fast path: returns only valid existing java binaries from the cached list without scanning the OS or registry. */
     public static List<Path> filterCachedJavaInstalls(List<String> cache) {
-        if (cache == null || cache.length == 0) {
+        if (cache == null || cache.isEmpty()) {
             return Collections.emptyList();
         }
         final Set<Path> out = new LinkedHashSet<>();
