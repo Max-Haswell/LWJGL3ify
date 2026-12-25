@@ -17,6 +17,7 @@ import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import me.eigenraven.lwjgl3ify.api.ConfigUtils;
 import me.eigenraven.lwjgl3ify.core.Config;
+import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 
 @Mod(
     modid = "lwjgl3ify",
@@ -39,6 +40,7 @@ public class Lwjgl3ify {
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
+        final long startNanos = StartupProfiler.now();
         PROXY.runCompatHooks();
         LOG.info("Lwjgl3ify preInit - Java version {}", System.getProperty("java.specification.version"));
 
@@ -53,10 +55,12 @@ public class Lwjgl3ify {
         if (utils.getExtensibleEnums() != Config.getExtensibleEnums()) {
             throw new IllegalStateException();
         }
+        StartupProfiler.record("Lwjgl3ify.preInit", startNanos);
     }
 
     @Mod.EventHandler
     public void postInit(FMLPostInitializationEvent event) {
+        final long startNanos = StartupProfiler.now();
         PROXY.registerEventHandler();
         final LaunchClassLoader loader = Launch.classLoader;
         if (loader == null) {
@@ -84,22 +88,29 @@ public class Lwjgl3ify {
                 clExclusions = clExTmp;
                 tfExclusions = tfExTmp;
             }
-            if (clExclusions != null) {
-                final ArrayList<String> clExclusionsSorted = new ArrayList<>(clExclusions);
-                clExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
-                for (String exclusion : clExclusionsSorted) {
-                    LOG.info("LaunchClassLoader loader exclusion: {}", exclusion);
+            final int clCount = clExclusions != null ? clExclusions.size() : 0;
+            final int tfCount = tfExclusions != null ? tfExclusions.size() : 0;
+            if (LOG.isDebugEnabled()) {
+                if (clExclusions != null) {
+                    final ArrayList<String> clExclusionsSorted = new ArrayList<>(clExclusions);
+                    clExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
+                    for (String exclusion : clExclusionsSorted) {
+                        LOG.debug("LaunchClassLoader loader exclusion: {}", exclusion);
+                    }
                 }
-            }
-            if (tfExclusions != null) {
-                final ArrayList<String> tfExclusionsSorted = new ArrayList<>(tfExclusions);
-                tfExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
-                for (String exclusion : tfExclusionsSorted) {
-                    LOG.info("LaunchClassLoader transformer exclusion: {}", exclusion);
+                if (tfExclusions != null) {
+                    final ArrayList<String> tfExclusionsSorted = new ArrayList<>(tfExclusions);
+                    tfExclusionsSorted.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
+                    for (String exclusion : tfExclusionsSorted) {
+                        LOG.debug("LaunchClassLoader transformer exclusion: {}", exclusion);
+                    }
                 }
+            } else {
+                LOG.info("LaunchClassLoader exclusions: {} classloader, {} transformer", clCount, tfCount);
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             LOG.warn("Failed to inspect LaunchClassLoader exclusions", e);
         }
+        StartupProfiler.record("Lwjgl3ify.postInit", startNanos);
     }
 }

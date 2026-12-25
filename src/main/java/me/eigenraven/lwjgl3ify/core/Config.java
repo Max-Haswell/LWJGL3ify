@@ -8,6 +8,7 @@ import net.minecraftforge.common.config.Configuration;
 
 import me.eigenraven.lwjgl3ify.Tags;
 import me.eigenraven.lwjgl3ify.rfb.EarlyConfig;
+import me.eigenraven.lwjgl3ify.rfb.StartupProfiler;
 
 public class Config {
 
@@ -22,9 +23,11 @@ public class Config {
     public static boolean DEBUG_PRINT_MOUSE_EVENTS = false;
     public static boolean DEBUG_PRINT_WINDOW_EVENTS = false;
     public static boolean DEBUG_REGISTER_OPENGL_LOGGER = false;
+    public static boolean DEBUG_PRINT_STARTUP_TIMINGS = false;
 
     public static boolean SHOW_JAVA_VERSION = true;
     public static boolean SHOW_LWJGL_VERSION = true;
+    public static boolean INIT_SDL_GAMEPAD_SUBSYSTEMS = false;
 
     public static boolean WINDOW_START_MAXIMIZED = false, WINDOW_START_FOCUSED = true, WINDOW_START_ICONIFIED = false;
     public static boolean WINDOW_CENTERED = true;
@@ -74,6 +77,7 @@ public class Config {
         if (configLoaded) {
             return;
         }
+        final long startNanos = StartupProfiler.now();
         final File configDir = new File(Launch.minecraftHome, "config");
         if (!configDir.isDirectory()) {
             configDir.mkdirs();
@@ -87,14 +91,36 @@ public class Config {
             config.save();
         }
         configLoaded = true;
+        StartupProfiler.record("Config.loadConfig", startNanos);
+    }
+
+    private static boolean isValidAppIdChar(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_'
+            || c == '-';
     }
 
     private static String sanitizeAppId(String rawAppId) {
         if (rawAppId == null) {
             return "com.gtnewhorizons.Lwjgl3ifyMinecraft";
         }
-        final String cleaned = rawAppId.trim()
-            .replaceAll("[^A-Za-z0-9._-]", "");
+        final String trimmed = rawAppId.trim();
+        if (trimmed.isEmpty()) {
+            return "com.gtnewhorizons.Lwjgl3ifyMinecraft";
+        }
+        final int len = trimmed.length();
+        StringBuilder sb = null;
+        for (int i = 0; i < len; i++) {
+            final char c = trimmed.charAt(i);
+            if (!isValidAppIdChar(c)) {
+                if (sb == null) {
+                    sb = new StringBuilder(len);
+                    sb.append(trimmed, 0, i);
+                }
+            } else if (sb != null) {
+                sb.append(c);
+            }
+        }
+        final String cleaned = sb != null ? sb.toString() : trimmed;
         if (cleaned.isEmpty() || cleaned.contains("..") || cleaned.startsWith(".") || cleaned.startsWith("-")) {
             return "com.gtnewhorizons.Lwjgl3ifyMinecraft";
         }
@@ -150,11 +176,22 @@ public class Config {
             CATEGORY_DEBUG,
             DEBUG_REGISTER_OPENGL_LOGGER,
             "Register an OpenGL debug handler that can log OpenGL errors and performance warnings");
+        DEBUG_PRINT_STARTUP_TIMINGS = config.getBoolean(
+            "printStartupTimings",
+            CATEGORY_DEBUG,
+            DEBUG_PRINT_STARTUP_TIMINGS,
+            "Print lwjgl3ify startup phase timings to stdout (also enabled by -Dlwjgl3ify.profileStartup=true)");
+        StartupProfiler.setEnabled(DEBUG_PRINT_STARTUP_TIMINGS);
 
         SHOW_JAVA_VERSION = config
             .getBoolean("showJavaVersion", CATEGORY_CORE, SHOW_JAVA_VERSION, "Show java version in the debug hud");
         SHOW_LWJGL_VERSION = config
             .getBoolean("showLwjglVersion", CATEGORY_CORE, SHOW_LWJGL_VERSION, "Show lwjgl version in the debug hud");
+        INIT_SDL_GAMEPAD_SUBSYSTEMS = config.getBoolean(
+            "initGamepadSubsystems",
+            CATEGORY_CORE,
+            INIT_SDL_GAMEPAD_SUBSYSTEMS,
+            "Eagerly initialize SDL joystick/gamepad/haptic/sensor subsystems at startup (disabled by default for faster boot; mods can still request them via SdlInputSubsystems.request())");
 
         WINDOW_START_MAXIMIZED = config
             .getBoolean("maximized", CATEGORY_WINDOW, WINDOW_START_MAXIMIZED, "Start maximized?");
