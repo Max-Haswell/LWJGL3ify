@@ -19,6 +19,7 @@ public class GuiConfigLwjgl3ify extends GuiConfig {
             Lists.newArrayList(
                 new ConfigElement<>(Config.config.getCategory(Config.CATEGORY_WINDOW)),
                 new ConfigElement<>(Config.config.getCategory(Config.CATEGORY_INPUT)),
+                new ConfigElement<>(Config.config.getCategory(Config.CATEGORY_IME)),
                 new ConfigElement<>(Config.config.getCategory(Config.CATEGORY_GLCONTEXT)),
                 new ConfigElement<>(Config.config.getCategory(Config.CATEGORY_OPENALCONTEXT)),
                 new ConfigElement<>(Config.config.getCategory(Config.CATEGORY_CORE)),

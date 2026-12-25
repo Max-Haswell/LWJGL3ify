@@ -16,6 +16,7 @@ public class Config {
     public static boolean MIXIN_STBI_TEXTURE_LOADING = true;
     public static boolean MIXIN_STBI_TEXTURE_STITCHING = true;
     public static boolean MIXIN_STBI_IGNORE_FASTCRAFT = false;
+    public static boolean MIXIN_STBI_IGNORE_FALSETWEAKS = false;
 
     public static boolean DEBUG_PRINT_KEY_EVENTS = false;
     public static boolean DEBUG_PRINT_MOUSE_EVENTS = false;
@@ -48,7 +49,11 @@ public class Config {
     public static boolean INPUT_ALTGR_ESCAPE_CODES = false;
     public static boolean INPUT_RAW_MOUSE = false;
     public static boolean INPUT_ALWAYS_REPEAT_KEYS = false;
+    public static boolean INPUT_BLOCK_WINDOWS_KEY = false;
     public static boolean FORCE_DISCRETE_SCROLLING = false;
+
+    public static boolean IME_ENABLE_TEXT_INPUT = true;
+    public static boolean IME_SHOW_PREEDIT = true;
 
     public static String APP_ID = "com.gtnewhorizons.Lwjgl3ifyMinecraft";
 
@@ -115,6 +120,15 @@ public class Config {
             CATEGORY_MIXIN,
             MIXIN_STBI_IGNORE_FASTCRAFT,
             "Force-enable the STB mixins even if FastCraft is present, may lead to a rapidly flashing screen and other visual artifacts");
+        MIXIN_STBI_IGNORE_FALSETWEAKS = config.getBoolean(
+            "stbiIgnoreFalseTweaks",
+            CATEGORY_MIXIN,
+            MIXIN_STBI_IGNORE_FALSETWEAKS,
+            "Force-enable the STB texture stitching/loading mixins even if FalseTweaks is present");
+        if (EarlyConfig.FALSETWEAKS_DETECTED && !MIXIN_STBI_IGNORE_FALSETWEAKS) {
+            MIXIN_STBI_TEXTURE_LOADING = false;
+            MIXIN_STBI_TEXTURE_STITCHING = false;
+        }
 
         DEBUG_PRINT_KEY_EVENTS = config.getBoolean(
             "printKeyEvents",
@@ -216,11 +230,27 @@ public class Config {
             CATEGORY_INPUT,
             INPUT_ALWAYS_REPEAT_KEYS,
             "Always create repeat key press events when a key is held, instead of letting the game control the setting at runtime.");
+        INPUT_BLOCK_WINDOWS_KEY = config.getBoolean(
+            "blockWindowsKey",
+            CATEGORY_INPUT,
+            INPUT_BLOCK_WINDOWS_KEY,
+            "Windows only: enable raw keyboard input with RIDEV_NOHOTKEYS so the Windows key can be bound in-game without opening the Start Menu");
         FORCE_DISCRETE_SCROLLING = config.getBoolean(
             "forceDiscreteScrolling",
             CATEGORY_INPUT,
             FORCE_DISCRETE_SCROLLING,
             "Forces all scrolling events to receive a discrete mouse wheel value, this can fix problems when scrolling doesn't change slot");
+
+        IME_ENABLE_TEXT_INPUT = config.getBoolean(
+            "enableTextInput",
+            CATEGORY_IME,
+            IME_ENABLE_TEXT_INPUT,
+            "Enable SDL text input / IME composition support in text fields, chat, signs, and books");
+        IME_SHOW_PREEDIT = config.getBoolean(
+            "showPreedit",
+            CATEGORY_IME,
+            IME_SHOW_PREEDIT,
+            "Render inline underlined IME preedit text while composing in text fields, chat, signs, and books");
 
         OPENGL_DEBUG_CONTEXT = config.getBoolean(
             "debugContext",

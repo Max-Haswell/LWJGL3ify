@@ -71,6 +71,11 @@ public class ClientProxy extends CommonProxy {
         public void onTextEvent(InputEvents.TextEvent event) {
             TextFieldHandler.onTextInput(event);
         }
+
+        @Override
+        public void onTextEditingEvent(InputEvents.TextEditingEvent event) {
+            TextFieldHandler.onTextEditingEvent(event);
+        }
     }
 
     private void registerKeybindHandler() {
@@ -105,6 +110,9 @@ public class ClientProxy extends CommonProxy {
         Config.config.save();
         Config.reloadConfigObject();
         Display.lwjgl3ify$updateRawMouseMode(Config.INPUT_RAW_MOUSE);
+        if (!Config.IME_ENABLE_TEXT_INPUT) {
+            TextFieldHandler.resetTextInput();
+        }
     }
 
     private static final AtomicBoolean gameIsLoading = new AtomicBoolean(true);

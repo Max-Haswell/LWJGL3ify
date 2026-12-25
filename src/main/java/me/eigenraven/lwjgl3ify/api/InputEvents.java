@@ -76,6 +76,23 @@ public class InputEvents {
         }
     }
 
+    /** An IME text editing (preedit / composition) event emitted while composing text before commit. */
+    public static class TextEditingEvent {
+
+        /** Current composition/preedit text (empty when composition is cancelled or finished) */
+        public final String text;
+        /** Start cursor position of active selection within {@link #text} */
+        public final int start;
+        /** Length of active selection within {@link #text} */
+        public final int length;
+
+        public TextEditingEvent(String text, int start, int length) {
+            this.text = text != null ? text : "";
+            this.start = Math.max(0, start);
+            this.length = Math.max(0, length);
+        }
+    }
+
     /**
      * Implement this interface and register it with this class to receive raw LWJGL3 input events. You can also
      * implement it on a Gui class to automatically receive events when the GUI is open.
@@ -87,6 +104,9 @@ public class InputEvents {
 
         /** Handle a text input event */
         default void onTextEvent(TextEvent event) {}
+
+        /** Handle an IME text editing (preedit) event */
+        default void onTextEditingEvent(TextEditingEvent event) {}
     }
 
     private static final KeyboardListener[] EMPTY_LISTENERS = new KeyboardListener[0];
@@ -194,6 +214,35 @@ public class InputEvents {
                 hasDead = true;
             } else {
                 strong.onTextEvent(ev);
+            }
+        }
+        if (hasDead) {
+            pruneDeadWeakListeners();
+        }
+    }
+
+    /** Sends a synthetic IME text editing (preedit) event to all the handlers. */
+    public static void injectTextEditingEvent(final TextEditingEvent ev) {
+        if (ev == null) {
+            return;
+        }
+        final Minecraft mc = Minecraft.getMinecraft();
+        final GuiScreen gui = mc != null ? mc.currentScreen : null;
+        if (gui instanceof KeyboardListener kl) {
+            kl.onTextEditingEvent(ev);
+        }
+        final KeyboardListener[] listeners = listenerSnapshot;
+        for (int i = 0; i < listeners.length; i++) {
+            listeners[i].onTextEditingEvent(ev);
+        }
+        final WeakReference<KeyboardListener>[] weakListeners = weakListenerSnapshot;
+        boolean hasDead = false;
+        for (int i = 0; i < weakListeners.length; i++) {
+            final KeyboardListener strong = weakListeners[i].get();
+            if (strong == null) {
+                hasDead = true;
+            } else {
+                strong.onTextEditingEvent(ev);
             }
         }
         if (hasDead) {
