@@ -1,5 +1,7 @@
 package me.eigenraven.lwjgl3ify.mixins.late.etfuturum;
 
+import java.lang.reflect.Field;
+
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.tileentity.TileEntitySign;
@@ -13,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import ganymedes01.etfuturum.blocks.BlockWoodSign;
 import ganymedes01.etfuturum.client.gui.inventory.GuiEditWoodSign;
 import me.eigenraven.lwjgl3ify.api.InputEvents;
 import me.eigenraven.lwjgl3ify.client.TextFieldHandler;
@@ -23,11 +26,14 @@ public abstract class EtfuturumWoodSign extends GuiScreen implements InputEvents
     @Unique
     private static final int LWJGL3IFY$PREEDIT_COLOR = 0xFFE082;
 
-    @Shadow(remap = false)
-    private TileEntitySign tileSign;
+    @Unique
+    private static Class<?> lwjgl3ify$cachedEditingTextClass;
+
+    @Unique
+    private static Field lwjgl3ify$cachedEditingTextField;
 
     @Shadow(remap = false)
-    private String[] editingText;
+    private TileEntitySign tileSign;
 
     @Shadow(remap = false)
     private int editLine;
@@ -37,17 +43,55 @@ public abstract class EtfuturumWoodSign extends GuiScreen implements InputEvents
 
     @Unique
     private String[] lwjgl3ify$getEditingLines() {
-        if (editingText != null && editingText.length >= 4) {
-            return editingText;
+        // Newer Et Futurum Requiem versions store front/back sign lines in a private editingText field;
+        // older versions (e.g. 2.6.64-GTNH) edit tileSign.signText directly.
+        final Class<?> cls = this.getClass();
+        if (lwjgl3ify$cachedEditingTextClass != cls) {
+            lwjgl3ify$cachedEditingTextClass = cls;
+            Field found = null;
+            try {
+                final Field f = cls.getDeclaredField("editingText");
+                if (f.getType() == String[].class) {
+                    f.setAccessible(true);
+                    found = f;
+                }
+            } catch (Throwable ignored) {}
+            lwjgl3ify$cachedEditingTextField = found;
+        }
+        if (lwjgl3ify$cachedEditingTextField != null) {
+            try {
+                final Object val = lwjgl3ify$cachedEditingTextField.get(this);
+                if (val instanceof String[] arr && arr.length >= 4) {
+                    return arr;
+                }
+            } catch (Throwable ignored) {}
         }
         return tileSign != null ? tileSign.signText : null;
+    }
+
+    @Unique
+    private boolean lwjgl3ify$isStandingSign() {
+        // Newer Et Futurum Requiem renders both sides as standing signs (no BlockWoodSign.standing flag);
+        // older versions check BlockWoodSign.standing.
+        if (tileSign != null && tileSign.getBlockType() instanceof BlockWoodSign) {
+            try {
+                final Field f = BlockWoodSign.class.getField("standing");
+                return f.getBoolean(tileSign.getBlockType());
+            } catch (Throwable ignored) {}
+        }
+        return true;
+    }
+
+    @Unique
+    private int lwjgl3ify$getSignBaseY() {
+        return lwjgl3ify$isStandingSign() ? 84 : 114;
     }
 
     @Unique
     private void lwjgl3ify$updateImeArea() {
         final GuiScreen self = (GuiScreen) (Object) this;
         final int line = Math.max(0, Math.min(3, editLine));
-        TextFieldHandler.setCustomTextInputArea(self.width / 2 - 55, 84 + line * 10, 110, 12, 0);
+        TextFieldHandler.setCustomTextInputArea(self.width / 2 - 55, lwjgl3ify$getSignBaseY() + line * 10, 110, 12, 0);
     }
 
     @Inject(method = "initGui()V", at = @At("HEAD"))
@@ -145,7 +189,7 @@ public abstract class EtfuturumWoodSign extends GuiScreen implements InputEvents
             return;
         }
         final int line = Math.max(0, Math.min(3, editLine));
-        final int boxY = 84 + line * 10 + 10;
+        final int boxY = lwjgl3ify$getSignBaseY() + line * 10 + 10;
         final String visible = fontRendererObj.trimStringToWidth(preedit, 124);
         if (visible.isEmpty()) {
             return;
