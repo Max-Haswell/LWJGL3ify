@@ -144,13 +144,18 @@ public final class Display {
             Sorter() {
                 accessors = new FieldAccessor[param.length];
                 for (int i = 0; i < accessors.length; i++) {
+                    if (param[i] == null || param[i].isEmpty()) {
+                        throw new IllegalArgumentException("Empty sort parameter at index " + i);
+                    }
                     int idx = param[i].indexOf('=');
                     if (idx > 0) {
-                        accessors[i] = new FieldAccessor(
-                            param[i].substring(0, idx),
-                            0,
-                            Integer.parseInt(param[i].substring(idx + 1, param[i].length())),
-                            true);
+                        final int expected;
+                        try {
+                            expected = Integer.parseInt(param[i].substring(idx + 1));
+                        } catch (NumberFormatException e) {
+                            throw new IllegalArgumentException("Invalid value in sort parameter '" + param[i] + "'", e);
+                        }
+                        accessors[i] = new FieldAccessor(param[i].substring(0, idx), 0, expected, true);
                     } else if (param[i].charAt(0) == '-') {
                         accessors[i] = new FieldAccessor(param[i].substring(1), -1, 0, false);
                     } else {
