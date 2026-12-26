@@ -164,6 +164,8 @@ jobs:
         env:
           MOD_VERSION: ${{ steps.ver.outputs.version }}
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           JAR_PATH="./build/libs/lwjgl3ify-${MOD_VERSION}.jar"
@@ -173,6 +175,36 @@ jobs:
             JAR_PATH="$(find ./build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-*.jar' -print -quit)"
           fi
           test -n "${JAR_PATH}" && test -f "${JAR_PATH}"
+
+          # The mod version must be a numeric semver and identical in mcmod.info and Tags.VERSION (FML compares numerically).
+          if [[ ! "${MOD_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Mod version is not numeric semver: ${MOD_VERSION}" >&2
+            exit 1
+          fi
+          MCMOD_LINE="$(unzip -p "${JAR_PATH}" mcmod.info | grep -F '"version"' | head -n 1 || true)"
+          echo "mcmod.info: ${MCMOD_LINE}"
+          if ! grep -Fq "\"version\": \"${MOD_VERSION}\"" <<< "${MCMOD_LINE}"; then
+            echo "mcmod.info version does not match ${MOD_VERSION}" >&2
+            exit 1
+          fi
+          if ! unzip -p "${JAR_PATH}" me/eigenraven/lwjgl3ify/Tags.class | grep -aFq "${MOD_VERSION}"; then
+            echo "Tags.VERSION in the jar does not contain ${MOD_VERSION}" >&2
+            exit 1
+          fi
+          {
+            echo "jar=$(basename "${JAR_PATH}")"
+            echo "mcmod.info: ${MCMOD_LINE}"
+            echo "Tags.VERSION: ${MOD_VERSION}"
+          } > ./version-check.txt
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" \
+            -f name="Artifact version check" \
+            -f head_sha="${GITHUB_SHA}" \
+            -f status=completed \
+            -f conclusion=success \
+            -f "output[title]=mod version ${MOD_VERSION}" \
+            -f "output[summary]=mcmod.info and Tags.VERSION match" \
+            -F "output[text]=@./version-check.txt" >/dev/null || echo "Could not create version check run"
+
           mkdir -p ./release-assets
           cp "${JAR_PATH}" "./release-assets/LWJGL3ify-${RELEASE_TAG}.jar"
           ls -lh ./release-assets/
