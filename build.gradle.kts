@@ -437,11 +437,10 @@ tasks.processResources {
 }
 
 publishing.publications.named<MavenPublication>("maven") {
-    // Angelica depends on com.github.Max-Haswell:LWJGL3ify with classifier "dev" (the shadowJar main artifact),
-    // so the publication carries the dev jar, the reobfuscated main jar, and the generated POM.
+    // Angelica depends on com.github.Max-Haswell:LWJGL3ify with classifier "dev". The java component already
+    // provides the unclassified main jar and the dev jar, so reobfJar must not be added again (duplicate artifact).
     groupId = "com.github.Max-Haswell"
     artifactId = "LWJGL3ify"
-    artifact(tasks.reobfJar)
     artifact(forgePatchesJar)
     artifact(mmcInstanceFilesZip)
     artifact(versionJsonArtifact)

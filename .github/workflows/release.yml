@@ -218,24 +218,28 @@ jobs:
           ./gradlew --build-cache --stacktrace publishMavenPublicationToGitHubPackagesRepository -x test 2>&1 | tee "${LOG_FILE}"
           STATUS=${PIPESTATUS[0]}
           set -e
-          if [[ "${STATUS}" -ne 0 ]]; then
-            SUMMARY_FILE="$(mktemp)"
-            {
-              echo "Gradle exit code: ${STATUS}"
-              grep -n -i -E "what went wrong|could not|status code|unauthori|forbidden|invalid|error" "${LOG_FILE}" | head -40 || true
+          SUMMARY_FILE="$(mktemp)"
+          {
+            echo "Gradle exit code: ${STATUS}"
+            grep -i -E "uploading|what went wrong|could not|status code|invalid|error" "${LOG_FILE}" | head -80 || true
+            if [[ "${STATUS}" -ne 0 ]]; then
               echo "--- tail ---"
               tail -n 60 "${LOG_FILE}"
-            } > "${SUMMARY_FILE}"
-            cat "${SUMMARY_FILE}"
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" \
-              -f name="Maven publish diagnostics" \
-              -f head_sha="${GITHUB_SHA}" \
-              -f status=completed \
-              -f conclusion=neutral \
-              -f "output[title]=GitHub Packages publish failed (exit ${STATUS})" \
-              -f "output[summary]=Gradle failed while publishing Maven artifacts" \
-              -F "output[text]=@${SUMMARY_FILE}" >/dev/null || echo "Could not create diagnostics check run"
+            fi
+          } > "${SUMMARY_FILE}"
+          if [[ "${STATUS}" -eq 0 ]]; then
+            CONCLUSION="success"
+          else
+            CONCLUSION="failure"
           fi
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" \
+            -f name="Maven publish diagnostics" \
+            -f head_sha="${GITHUB_SHA}" \
+            -f status=completed \
+            -f conclusion="${CONCLUSION}" \
+            -f "output[title]=GitHub Packages Maven publish (exit ${STATUS})" \
+            -f "output[summary]=Uploaded artifacts and errors from the Gradle publish task" \
+            -F "output[text]=@${SUMMARY_FILE}" >/dev/null || echo "Could not create diagnostics check run"
           exit "${STATUS}"
 
       - name: Publish to Maven (optional)
