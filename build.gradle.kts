@@ -17,6 +17,16 @@ plugins {
     id("lwjgl3ify-helper")
 }
 
+// The mod version is the single modVersion property (numeric semver X.Y.Z) from gradle.properties. It overrides the
+// version that gtnhconvention derives from the VERSION env / git tag, so mcmod.info, Tags.VERSION, the jar name and the
+// Maven publication all carry the same version. Release tags (vN) are only names of GitHub Releases.
+val modVersionFromProperties: String = providers.gradleProperty("modVersion").get()
+require(Regex("""\d+\.\d+\.\d+""").matches(modVersionFromProperties)) {
+    "modVersion must be numeric semver X.Y.Z, got '$modVersionFromProperties'"
+}
+version = modVersionFromProperties
+extra["modVersion"] = modVersionFromProperties
+
 val taskGroup = "lwjgl3ify"
 
 val veryNewJavaToolchainSpec: JavaToolchainSpec.() -> Unit = {

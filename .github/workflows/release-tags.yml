@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release version X.Y.Z to build and publish (e.g. 3.2.1)'
+        description: 'Release tag vN to build and publish (e.g. v26)'
         required: true
 
 permissions:
@@ -26,14 +26,20 @@ jobs:
         run: |
           set -euo pipefail
           RAW="${RAW_TAG#v}"
-          # Release tag and mod version are the same numeric semver X.Y.Z (FML compares versions numerically).
-          if [[ ! "$RAW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Release tag must be numeric semver X.Y.Z, got: ${RAW_TAG}" >&2
+          if [[ ! "$RAW" =~ ^[0-9]+$ ]]; then
+            echo "Release tag must be vN (e.g. v26), got: ${RAW_TAG}" >&2
+            exit 1
+          fi
+          TAG="v${RAW}"
+          # The mod version comes from gradle.properties modVersion, not from the release tag.
+          MOD_VER="$(sed -n 's/^modVersion[[:space:]]*=[[:space:]]*//p' gradle.properties | tr -d '[:space:]' | head -n 1)"
+          if [[ ! "$MOD_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "gradle.properties modVersion must be numeric semver X.Y.Z, got: '${MOD_VER}'" >&2
             exit 1
           fi
           {
-            echo "tag=${RAW}"
-            echo "version=${RAW}"
+            echo "tag=${TAG}"
+            echo "version=${MOD_VER}"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Checkout repository
@@ -113,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           CHANGELOG_FILE="$(mktemp --suffix=.md)"
-          PREV_TAG="$(git tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "${RELEASE_TAG}" | sort -V | tail -n 1 || true)"
+          PREV_TAG="$(git tag -l 'v*' --sort=-version:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
           python3 .github/scripts/generate_release_notes.py \
             "${RELEASE_TAG}" \
             "${PREV_TAG}" \
