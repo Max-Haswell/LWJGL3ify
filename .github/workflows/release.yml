@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional release tag (e.g. v1 or v1.2.3). Leave empty to auto-increment v1, v2, ...'
+        description: 'Optional release version X.Y.Z (e.g. 3.2.1). Leave empty to take the next patch version'
         required: false
         default: ''
 
@@ -48,67 +48,76 @@ jobs:
 
           git fetch --tags --force >/dev/null 2>&1 || true
 
-          compute_mod_version() {
-            local tag_name="$1"
-            local stripped="${tag_name#v}"
-            if [[ "$stripped" =~ ^[0-9]+$ ]]; then
-              # Keep the mod version identical to the release tag (v20 -> "v20")
-              echo "v${stripped}"
-            else
-              echo "$stripped"
-            fi
-          }
+          # Release tags are the mod version itself: plain numeric semver X.Y.Z (no "v" prefix), so that FML
+          # version ranges such as lwjgl3ify@[1.5.3,) compare correctly. The first semver release is 3.2.0.
+          # Older vN tags (v1..v25) are historical and are not used for new versions.
+          SEMVER_FLOOR="3.2.0"
+          SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
 
           RELEASE_TAG=""
           PREV_TAG=""
           CREATE_TAG="false"
           SKIP="false"
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "${INPUT_TAG:-}" ]]; then
-            RAW_TAG="${INPUT_TAG#v}"
-            RELEASE_TAG="v${RAW_TAG}"
-            if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
-              CREATE_TAG="false"
-            else
-              CREATE_TAG="true"
+          # All known release names: git tags plus GitHub Releases.
+          ALL_NAMES=$(
+            {
+              git tag -l
+              gh release list --limit 1000 --json tagName --jq '.[].tagName' 2>/dev/null || true
+            } | sort -u
+          )
+          # True when version $1 sorts strictly before $2 (both numeric semver).
+          version_lt() {
+            [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" == "$1" ]]
+          }
+          # Highest semver release, optionally excluding one name.
+          highest_semver() {
+            printf '%s\n' "$ALL_NAMES" | grep -E "$SEMVER_RE" | grep -Fxv "${1:-}" | sort -V | tail -n 1 || true
+          }
+          # Previous release for release notes: highest semver, otherwise the highest vN (historical).
+          previous_release() {
+            local prev
+            prev="$(highest_semver "$1")"
+            if [[ -z "$prev" ]]; then
+              prev="$(printf '%s\n' "$ALL_NAMES" | grep -E '^v[0-9]+$' | grep -Fxv "$1" | sort -V | tail -n 1 || true)"
             fi
-            PREV_TAG="$(git tag -l 'v*' --sort=-version:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
+            echo "$prev"
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "${INPUT_TAG:-}" ]]; then
+            RELEASE_TAG="${INPUT_TAG#v}"
+            if [[ ! "$RELEASE_TAG" =~ $SEMVER_RE ]]; then
+              echo "Release tag must be numeric semver X.Y.Z, got: ${INPUT_TAG}" >&2
+              exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null || gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+              echo "Release ${RELEASE_TAG} already exists; a published version must not be reused." >&2
+              exit 1
+            fi
+            CREATE_TAG="true"
+            PREV_TAG="$(previous_release "$RELEASE_TAG")"
           elif [[ "$REF_TYPE" == "tag" ]]; then
             RELEASE_TAG="${REF_NAME}"
             CREATE_TAG="false"
-            PREV_TAG="$(git tag -l 'v*' --sort=-version:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
+            PREV_TAG="$(previous_release "$RELEASE_TAG")"
             if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
               echo "GitHub Release ${RELEASE_TAG} already exists; skipping duplicate release."
               SKIP="true"
             fi
           else
-            # Branch push or manual workflow_dispatch without explicit tag: auto-increment v1, v2, v3, ...
-            MAX_N=0
-            ALL_NAMES=$(
-              {
-                git tag -l
-                gh release list --limit 1000 --json tagName --jq '.[].tagName' 2>/dev/null || true
-              } | sort -u
-            )
-            while IFS= read -r name; do
-              [[ -z "$name" ]] && continue
-              if [[ "$name" =~ ^v([0-9]+)$ ]]; then
-                num="${BASH_REMATCH[1]}"
-                if (( num > MAX_N )); then
-                  MAX_N=$num
-                fi
-              fi
-            done <<< "$ALL_NAMES"
-
-            if (( MAX_N > 0 )); then
-              PREV_TAG="v${MAX_N}"
+            # Branch push or manual run without a tag: next patch after the highest semver release, starting at 3.2.0.
+            LAST="$(highest_semver)"
+            if [[ -z "$LAST" ]] || version_lt "$LAST" "$SEMVER_FLOOR"; then
+              RELEASE_TAG="$SEMVER_FLOOR"
+            else
+              IFS=. read -r MAJ MIN PAT <<< "$LAST"
+              RELEASE_TAG="${MAJ}.${MIN}.$((PAT + 1))"
             fi
-            NEXT_N=$((MAX_N + 1))
-            RELEASE_TAG="v${NEXT_N}"
             CREATE_TAG="true"
+            PREV_TAG="$(previous_release "$RELEASE_TAG")"
           fi
 
-          MOD_VERSION="$(compute_mod_version "${RELEASE_TAG}")"
+          MOD_VERSION="$RELEASE_TAG"
           {
             echo "tag=${RELEASE_TAG}"
             echo "version=${MOD_VERSION}"
