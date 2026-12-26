@@ -57,12 +57,18 @@ abstract class PeerInfo {
 
     public final synchronized ByteBuffer lockAndGetHandle() throws LWJGLException {
         Thread this_thread = Thread.currentThread();
+        boolean interrupted = false;
         while (locking_thread != null && locking_thread != this_thread) {
             try {
                 wait();
             } catch (InterruptedException e) {
                 LWJGLUtil.log("Interrupted while waiting for PeerInfo lock: " + e);
+                interrupted = true;
             }
+        }
+        if (interrupted) {
+            // Keep waiting for the lock, but report the interrupt to the caller once it is acquired.
+            this_thread.interrupt();
         }
         if (lock_count == 0) {
             locking_thread = this_thread;
