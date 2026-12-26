@@ -491,7 +491,9 @@ public class Mouse {
         if (grabbed && Display.isCreated() && Display.getWindow() != 0L) {
             try {
                 MainThreadExec.runOnMainThread(() -> SDL_SetWindowRelativeMouseMode(Display.getWindow(), false));
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                org.lwjglx.LWJGLUtil.log("Failed to release relative mouse mode: " + t);
+            }
         }
         grabbed = false;
         currentCursor = null;

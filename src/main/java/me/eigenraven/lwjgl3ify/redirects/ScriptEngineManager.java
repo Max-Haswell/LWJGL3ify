@@ -106,7 +106,9 @@ public class ScriptEngineManager extends javax.script.ScriptEngineManager {
             if (this.fallbackNashornFactory != null) {
                 try {
                     return this.fallbackNashornFactory.getScriptEngine();
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    org.lwjglx.LWJGLUtil.log("Failed to create the Nashorn script engine: " + t);
+                }
             }
         }
         return engine;

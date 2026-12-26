@@ -98,7 +98,7 @@ class Sync {
                     Thread.sleep(Long.MAX_VALUE);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                } catch (Exception e) {}
+                }
             });
 
             timerAccuracyThread.setName("LWJGL Timer");

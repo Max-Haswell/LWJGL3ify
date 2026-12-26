@@ -40,7 +40,9 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
             System.clearProperty("lwjgl3ify.relaunchArgFile");
             try {
                 Files.deleteIfExists(Paths.get(pendingArgFile));
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                System.err.println("[lwjgl3ify] Could not delete the relaunch argument file: " + t);
+            }
         }
         Launch.classLoader.addClassLoaderExclusion("me.eigenraven.lwjgl3ify.rfb.EarlyConfig");
         Launch.blackboard.put("lwjgl3ify:rfb-booted", Boolean.TRUE);
@@ -87,7 +89,9 @@ public class Lwjgl3ifyRfbPlugin implements RfbPlugin {
                 System.out.println(
                     "[lwjgl3ify] FalseTweaks detected; automatically disabling STB texture stitching/loading mixins to prevent conflicts.");
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            System.err.println("[lwjgl3ify] FalseTweaks detection failed, continuing without it: " + t);
+        }
         StartupProfiler.record("RFB detectFalseTweaks", startNanos);
     }
 
