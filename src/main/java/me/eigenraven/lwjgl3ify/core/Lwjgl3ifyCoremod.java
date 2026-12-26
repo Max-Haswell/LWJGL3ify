@@ -28,6 +28,8 @@ public class Lwjgl3ifyCoremod implements IFMLLoadingPlugin, IEarlyMixinLoader {
             LaunchClassLoader launchLoader = (LaunchClassLoader) getClass().getClassLoader();
             launchLoader.addClassLoaderExclusion("org.hotswap.agent");
             launchLoader.addClassLoaderExclusion("org.lwjglx.debug");
+            // Coremods are sorted by SortingIndex, so this runs after AngelicaClientTweaker has registered its exclusion
+            AngelicaExclusionFix.narrowGlStateManagerExclusion(launchLoader);
         } catch (ClassCastException e) {
             LOGGER.warn(
                 "Unsupported launch class loader type " + getClass().getClassLoader()
