@@ -209,7 +209,24 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew --build-cache --stacktrace publishMavenPublicationToGitHubPackagesRepository -x test
+        run: |
+          set -uo pipefail
+          LOG_FILE="$(mktemp)"
+          set +e
+          ./gradlew --build-cache --stacktrace publishMavenPublicationToGitHubPackagesRepository -x test 2>&1 | tee "${LOG_FILE}"
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "${STATUS}" -ne 0 ]]; then
+            SUMMARY_FILE="$(mktemp)"
+            {
+              echo "Gradle exit code: ${STATUS}"
+              grep -n -i -E "what went wrong|could not|status code|unauthori|forbidden|invalid|error" "${LOG_FILE}" | head -40 || true
+              echo "--- tail ---"
+              tail -n 60 "${LOG_FILE}"
+            } > "${SUMMARY_FILE}"
+            python3 .github/scripts/annotate_gradle_failure.py "${SUMMARY_FILE}" "GitHub Packages publish failed"
+          fi
+          exit "${STATUS}"
 
       - name: Publish to Maven (optional)
         if: >-
