@@ -437,10 +437,10 @@ tasks.processResources {
 }
 
 publishing.publications.named<MavenPublication>("maven") {
-    // Angelica depends on com.github.Max-Haswell:LWJGL3ify with classifier "dev". The java component already
-    // provides the unclassified main jar and the dev jar, so reobfJar must not be added again (duplicate artifact).
-    groupId = "com.github.Max-Haswell"
-    artifactId = "LWJGL3ify"
+    // GitHub Packages Maven only accepts lowercase groupId/artifactId (uppercase gives 422 Unprocessable Entity).
+    // The java component already provides the unclassified main jar and the dev jar, so reobfJar must not be added again.
+    groupId = "com.github.max-haswell"
+    artifactId = "lwjgl3ify"
     artifact(forgePatchesJar)
     artifact(mmcInstanceFilesZip)
     artifact(versionJsonArtifact)
@@ -448,7 +448,7 @@ publishing.publications.named<MavenPublication>("maven") {
 
 publishing.repositories.maven {
     name = "GitHubPackages"
-    url = uri("https://maven.pkg.github.com/Max-Haswell/LWJGL3ify")
+    url = uri("https://maven.pkg.github.com/max-haswell/lwjgl3ify")
     credentials {
         username = System.getenv("GITHUB_ACTOR") ?: "x-access-token"
         password = System.getenv("GITHUB_TOKEN") ?: ""
