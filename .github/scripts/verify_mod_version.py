@@ -4,7 +4,7 @@
 Usage: verify_mod_version.py <jar> <expected_version>
 
 The version must be numeric semver (X.Y.Z), equal to the "version" field in mcmod.info,
-and present in me/eigenraven/lwjgl3ify/Tags.class (Tags.VERSION). The report is printed
+and present in the jar classes (Tags.VERSION is inlined into its users). The report is printed
 to stdout; the exit code is 1 when a check fails.
 """
 
@@ -30,15 +30,21 @@ def main() -> int:
         report.append(f"mcmod.info version: {mcmod_version}")
         ok = ok and mcmod_version == expected
 
+        # Tags.VERSION is a compile-time constant: javac inlines it, so the value must appear in the Tags class
+        # when that class is shipped, and in the classes that read it (the constant is inlined there).
         tags_name = "me/eigenraven/lwjgl3ify/Tags.class"
-        tags_data = jar.read(tags_name) if tags_name in jar.namelist() else b""
-        tags_ok = expected.encode() in tags_data
-        report.append(f"{tags_name} contains {expected}: {tags_ok}")
-        ok = ok and tags_ok
+        names = jar.namelist()
+        if tags_name in names:
+            tags_ok = expected.encode() in jar.read(tags_name)
+            report.append(f"{tags_name} present, contains {expected}: {tags_ok}")
+            ok = ok and tags_ok
+        else:
+            report.append(f"{tags_name} is not shipped (constant inlined)")
 
-        holders = [n for n in jar.namelist() if n.endswith(".class") and expected.encode() in jar.read(n)]
+        holders = [n for n in names if n.endswith(".class") and expected.encode() in jar.read(n)]
         report.append(f"classes containing {expected}: {len(holders)}")
         report.extend(f"  {n}" for n in holders[:20])
+        ok = ok and len(holders) > 0
 
     report.append("result: " + ("OK" if ok else "FAILED"))
     text = "\n".join(report)
