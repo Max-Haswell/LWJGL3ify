@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: release-${{ github.repository }}
@@ -202,6 +203,14 @@ jobs:
             --notes-file "${CHANGELOG_FILE}" \
             "./release-assets/LWJGL3ify-${RELEASE_TAG}.jar"
 
+      - name: Publish Maven artifacts to GitHub Packages
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew --build-cache --stacktrace publishMavenPublicationToGitHubPackagesRepository -x test
+
       - name: Publish to Maven (optional)
         if: >-
           steps.ver.outputs.skip != 'true' &&
@@ -214,7 +223,7 @@ jobs:
           MAVEN_USER: ${{ secrets.MAVEN_USER }}
           MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
           MAVEN_PUBLISHING_URL: ${{ vars.MAVEN_PUBLISHING_URL || 'https://nexus.gtnewhorizons.com/repository/releases/' }}
-        run: ./gradlew --build-cache --stacktrace -PmavenPublishUrl="${MAVEN_PUBLISHING_URL}" publish -x test
+        run: ./gradlew --build-cache --stacktrace -PmavenPublishUrl="${MAVEN_PUBLISHING_URL}" publishAllPublicationsToMainRepository -x test
 
       - name: Publish to Modrinth (optional)
         if: >-

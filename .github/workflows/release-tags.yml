@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   build:
@@ -98,6 +99,13 @@ jobs:
             git tag -a "${RELEASE_TAG}" -m "LWJGL3ify - ${RELEASE_TAG}"
             git push origin "refs/tags/${RELEASE_TAG}"
           fi
+
+      - name: Publish Maven artifacts to GitHub Packages
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew --build-cache --stacktrace publishMavenPublicationToGitHubPackagesRepository -x test
 
       - name: Publish GitHub Release
         shell: bash

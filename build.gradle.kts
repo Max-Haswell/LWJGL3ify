@@ -437,9 +437,23 @@ tasks.processResources {
 }
 
 publishing.publications.named<MavenPublication>("maven") {
+    // Angelica depends on com.github.Max-Haswell:LWJGL3ify with classifier "dev" (the shadowJar main artifact),
+    // so the publication carries the dev jar, the reobfuscated main jar, and the generated POM.
+    groupId = "com.github.Max-Haswell"
+    artifactId = "LWJGL3ify"
+    artifact(tasks.reobfJar)
     artifact(forgePatchesJar)
     artifact(mmcInstanceFilesZip)
     artifact(versionJsonArtifact)
+}
+
+publishing.repositories.maven {
+    name = "GitHubPackages"
+    url = uri("https://maven.pkg.github.com/Max-Haswell/LWJGL3ify")
+    credentials {
+        username = System.getenv("GITHUB_ACTOR") ?: "x-access-token"
+        password = System.getenv("GITHUB_TOKEN") ?: ""
+    }
 }
 
 runComparisonTool.configure {
