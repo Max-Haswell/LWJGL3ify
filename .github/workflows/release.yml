@@ -16,6 +16,7 @@ on:
 permissions:
   contents: write
   packages: write
+  checks: write
 
 concurrency:
   group: release-${{ github.repository }}
@@ -209,6 +210,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
           LOG_FILE="$(mktemp)"
@@ -224,7 +226,15 @@ jobs:
               echo "--- tail ---"
               tail -n 60 "${LOG_FILE}"
             } > "${SUMMARY_FILE}"
-            python3 .github/scripts/annotate_gradle_failure.py "${SUMMARY_FILE}" "GitHub Packages publish failed"
+            cat "${SUMMARY_FILE}"
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" \
+              -f name="Maven publish diagnostics" \
+              -f head_sha="${GITHUB_SHA}" \
+              -f status=completed \
+              -f conclusion=neutral \
+              -f "output[title]=GitHub Packages publish failed (exit ${STATUS})" \
+              -f "output[summary]=Gradle failed while publishing Maven artifacts" \
+              -F "output[text]=@${SUMMARY_FILE}" >/dev/null || echo "Could not create diagnostics check run"
           fi
           exit "${STATUS}"
 
