@@ -351,14 +351,15 @@ public class XPMFile {
     public static void main(String[] args) {
         if (args.length != 1) {
             System.out.println("usage:\nXPMFile <file>");
+            return;
         }
 
         try {
             String out = args[0].substring(0, args[0].indexOf(".")) + ".raw";
             XPMFile file = XPMFile.load(args[0]);
-            BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(new File(out)));
-            bos.write(file.getBytes());
-            bos.close();
+            try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(new File(out)))) {
+                bos.write(file.getBytes());
+            }
 
             // showResult(file.getBytes());
         } catch (Exception e) {

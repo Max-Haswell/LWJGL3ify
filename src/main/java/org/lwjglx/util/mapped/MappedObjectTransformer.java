@@ -36,6 +36,7 @@ import java.lang.reflect.Modifier;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import org.lwjglx.BufferUtils;
@@ -1396,7 +1397,7 @@ public class MappedObjectTransformer {
         String getAccessType() {
             return isPointer ? "a"
                 : type.getDescriptor()
-                    .toLowerCase() + (isVolatile ? "v" : "");
+                    .toLowerCase(Locale.ROOT) + (isVolatile ? "v" : "");
         }
 
     }

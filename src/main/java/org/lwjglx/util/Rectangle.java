@@ -16,6 +16,7 @@
 package org.lwjglx.util;
 
 import java.io.Serializable;
+import java.util.Objects;
 
 /**
  * A 2D integer Rectangle class which looks remarkably like an AWT one.
@@ -470,6 +471,11 @@ public final class Rectangle implements ReadableRectangle, WritableRectangle, Se
             return ((x == r.x) && (y == r.y) && (width == r.width) && (height == r.height));
         }
         return super.equals(obj);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(x, y, width, height);
     }
 
     /**

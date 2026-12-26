@@ -266,7 +266,9 @@ public class Keyboard {
                     nameToKeyLWJGL2.put("RWIN", KEY_RMETA);
                 }
             }
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            org.lwjglx.LWJGLUtil.log("Failed to map LWJGL2 key names: " + e);
+        }
         keyCount = keyCounter;
         eventQueue.add(new KeyEvent(0, 0, '\0', KeyState.RELEASE, Sys.getNanoTime()));
     }
