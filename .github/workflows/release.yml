@@ -176,34 +176,27 @@ jobs:
           fi
           test -n "${JAR_PATH}" && test -f "${JAR_PATH}"
 
-          # The mod version must be a numeric semver and identical in mcmod.info and Tags.VERSION (FML compares numerically).
-          if [[ ! "${MOD_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Mod version is not numeric semver: ${MOD_VERSION}" >&2
-            exit 1
+          # The mod version must be numeric semver and identical in mcmod.info and Tags.VERSION (FML compares numerically).
+          set +e
+          python3 .github/scripts/verify_mod_version.py "${JAR_PATH}" "${MOD_VERSION}"
+          CHECK_STATUS=$?
+          set -e
+          if [[ "${CHECK_STATUS}" -eq 0 ]]; then
+            CONCLUSION="success"
+          else
+            CONCLUSION="failure"
           fi
-          MCMOD_LINE="$(unzip -p "${JAR_PATH}" mcmod.info | grep -F '"version"' | head -n 1 || true)"
-          echo "mcmod.info: ${MCMOD_LINE}"
-          if ! grep -Fq "\"version\": \"${MOD_VERSION}\"" <<< "${MCMOD_LINE}"; then
-            echo "mcmod.info version does not match ${MOD_VERSION}" >&2
-            exit 1
-          fi
-          if ! unzip -p "${JAR_PATH}" me/eigenraven/lwjgl3ify/Tags.class | grep -aFq "${MOD_VERSION}"; then
-            echo "Tags.VERSION in the jar does not contain ${MOD_VERSION}" >&2
-            exit 1
-          fi
-          {
-            echo "jar=$(basename "${JAR_PATH}")"
-            echo "mcmod.info: ${MCMOD_LINE}"
-            echo "Tags.VERSION: ${MOD_VERSION}"
-          } > ./version-check.txt
           gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" \
             -f name="Artifact version check" \
             -f head_sha="${GITHUB_SHA}" \
             -f status=completed \
-            -f conclusion=success \
+            -f conclusion="${CONCLUSION}" \
             -f "output[title]=mod version ${MOD_VERSION}" \
-            -f "output[summary]=mcmod.info and Tags.VERSION match" \
-            -F "output[text]=@./version-check.txt" >/dev/null || echo "Could not create version check run"
+            -f "output[summary]=mcmod.info and Tags.VERSION check" \
+            -F "output[text]=@version-check.txt" >/dev/null || echo "Could not create version check run"
+          if [[ "${CHECK_STATUS}" -ne 0 ]]; then
+            exit 1
+          fi
 
           mkdir -p ./release-assets
           cp "${JAR_PATH}" "./release-assets/LWJGL3ify-${RELEASE_TAG}.jar"
