@@ -82,15 +82,13 @@ public class StbStitcher {
                 throw new StitcherException(
                     widestHolder,
                     String.format(
-                        "Unable to fit: %s, size: %dx%d, atlas: %dx%d, atlasMax: %dx%d - Maybe try a lower resolution resourcepack?",
+                        "Unable to fit: %s, size: %dx%d, max atlas: %dx%d - Maybe try a lower resolution resourcepack?",
                         widestHolder.getAtlasSprite()
                             .getIconName(),
                         widestHolder.getAtlasSprite()
                             .getIconWidth(),
                         widestHolder.getAtlasSprite()
                             .getIconHeight(),
-                        limitW,
-                        limitH,
                         limitW,
                         limitH));
             }
@@ -98,15 +96,13 @@ public class StbStitcher {
                 throw new StitcherException(
                     tallestHolder,
                     String.format(
-                        "Unable to fit: %s, size: %dx%d, atlas: %dx%d, atlasMax: %dx%d - Maybe try a lower resolution resourcepack?",
+                        "Unable to fit: %s, size: %dx%d, max atlas: %dx%d - Maybe try a lower resolution resourcepack?",
                         tallestHolder.getAtlasSprite()
                             .getIconName(),
                         tallestHolder.getAtlasSprite()
                             .getIconWidth(),
                         tallestHolder.getAtlasSprite()
                             .getIconHeight(),
-                        limitW,
-                        limitH,
                         limitW,
                         limitH));
             }
