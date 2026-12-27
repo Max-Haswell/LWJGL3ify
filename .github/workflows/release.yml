@@ -245,6 +245,9 @@ jobs:
           SUMMARY_FILE="$(mktemp)"
           {
             echo "Gradle exit code: ${STATUS}"
+            echo "--- published Maven files ---"
+            python3 .github/scripts/list_maven_publication.py build/publications/maven || true
+            echo "--- gradle log (key lines) ---"
             grep -i -E "uploading|what went wrong|could not|status code|invalid|error" "${LOG_FILE}" | head -80 || true
             if [[ "${STATUS}" -ne 0 ]]; then
               echo "--- tail ---"
