@@ -142,7 +142,34 @@ jobs:
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
-        run: ./gradlew --build-cache --stacktrace assemble build
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          BUILD_LOG="$(mktemp)"
+          set +e
+          ./gradlew --build-cache --stacktrace assemble build 2>&1 | tee "${BUILD_LOG}"
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "${STATUS}" -ne 0 ]]; then
+            # Gradle logs are not retrievable through the API, so the failure reason goes to a check run.
+            REPORT="$(mktemp)"
+            {
+              echo "Gradle exit code: ${STATUS}"
+              grep -a -A12 "What went wrong" "${BUILD_LOG}" | head -n 80 || true
+              echo "--- tail ---"
+              tail -n 60 "${BUILD_LOG}"
+            } > "${REPORT}"
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" \
+              -f name="Build diagnostics" \
+              -f head_sha="${GITHUB_SHA}" \
+              -f status=completed \
+              -f conclusion=failure \
+              -f "output[title]=Gradle build failed (exit ${STATUS})" \
+              -f "output[summary]=assemble build on Java 27" \
+              -F "output[text]=@${REPORT}" >/dev/null || echo "Could not create build diagnostics check run"
+          fi
+          exit "${STATUS}"
 
       - name: Verify built artifacts
         if: steps.ver.outputs.skip != 'true'
