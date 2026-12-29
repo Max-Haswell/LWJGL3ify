@@ -31,12 +31,8 @@ jobs:
             exit 1
           fi
           TAG="v${RAW}"
-          # The mod version comes from gradle.properties modVersion, not from the release tag.
-          MOD_VER="$(sed -n 's/^modVersion[[:space:]]*=[[:space:]]*//p' gradle.properties | tr -d '[:space:]' | head -n 1)"
-          if [[ ! "$MOD_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "gradle.properties modVersion must be numeric semver X.Y.Z, got: '${MOD_VER}'" >&2
-            exit 1
-          fi
+          # The mod version is derived from the tag: vN -> N.0.0 (FML compares versions as numbers).
+          MOD_VER="${RAW}.0.0"
           {
             echo "tag=${TAG}"
             echo "version=${MOD_VER}"

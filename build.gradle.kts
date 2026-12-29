@@ -17,15 +17,14 @@ plugins {
     id("lwjgl3ify-helper")
 }
 
-// The mod version is the single modVersion property (numeric semver X.Y.Z) from gradle.properties. It overrides the
-// version that gtnhconvention derives from the VERSION env / git tag, so mcmod.info, Tags.VERSION, the jar name and the
-// Maven publication all carry the same version. Release tags (vN) are only names of GitHub Releases.
-val modVersionFromProperties: String = providers.gradleProperty("modVersion").get()
-require(Regex("""\d+\.\d+\.\d+""").matches(modVersionFromProperties)) {
-    "modVersion must be numeric semver X.Y.Z, got '$modVersionFromProperties'"
-}
-version = modVersionFromProperties
-extra["modVersion"] = modVersionFromProperties
+// Release version scheme: the release tag is vN (v31), and the mod version is N.0.0 (31.0.0). FML compares versions as
+// numbers, so the mod version must be numeric; the tag is shown in the mod description ("Release vN") instead.
+// CI passes RELEASE_TAG. Local builds without it use the 0.0.0 fallback.
+val releaseTagName: String = System.getenv("RELEASE_TAG")?.takeIf { it.matches(Regex("v\\d+")) } ?: "dev"
+val modVersionFromTag: String = Regex("v(\\d+)").matchEntire(releaseTagName)?.let { "${it.groupValues[1]}.0.0" } ?: "0.0.0"
+version = modVersionFromTag
+extra["modVersion"] = modVersionFromTag
+extra["releaseTag"] = releaseTagName
 
 val taskGroup = "lwjgl3ify"
 
@@ -597,5 +596,12 @@ tasks.publishCurseforge {
         additionalArtifact.gameVersions.addAll(mainArtifact.gameVersions)
         additionalArtifact.changelogType = mainArtifact.changelogType
         additionalArtifact.changelog = mainArtifact.changelog
+    }
+}
+
+// The mod description shows the release tag (for example "Release v31"); the numeric mod version is set above.
+tasks.processResources {
+    filesMatching("mcmod.info") {
+        filter(ReplaceTokens::class, "tokens" to mapOf("releaseTag" to releaseTagName))
     }
 }

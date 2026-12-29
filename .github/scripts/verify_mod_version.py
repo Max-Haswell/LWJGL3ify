@@ -16,6 +16,7 @@ import zipfile
 
 def main() -> int:
     jar_path, expected = sys.argv[1], sys.argv[2]
+    release_tag = sys.argv[3] if len(sys.argv) > 3 else None
     report = []
     ok = True
 
@@ -29,6 +30,10 @@ def main() -> int:
         mcmod_version = match.group(1) if match else None
         report.append(f"mcmod.info version: {mcmod_version}")
         ok = ok and mcmod_version == expected
+        if release_tag:
+            tag_shown = f"Release {release_tag}" in mcmod
+            report.append(f"mcmod.info description shows '{release_tag}': {tag_shown}")
+            ok = ok and tag_shown
 
         # Tags.VERSION is a compile-time constant: javac inlines it, so the value must appear in the Tags class
         # when that class is shipped, and in the classes that read it (the constant is inlined there).

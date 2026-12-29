@@ -48,13 +48,8 @@ jobs:
 
           git fetch --tags --force >/dev/null 2>&1 || true
 
-          # Release tag: vN (v26, v27, ...), chosen here. The mod version is NOT derived from the tag: FML compares it
-          # as a number, so it comes from the single modVersion property in gradle.properties (numeric semver X.Y.Z).
-          MOD_VERSION="$(sed -n 's/^modVersion[[:space:]]*=[[:space:]]*//p' gradle.properties | tr -d '[:space:]' | head -n 1)"
-          if [[ ! "$MOD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "gradle.properties modVersion must be numeric semver X.Y.Z, got: '${MOD_VERSION}'" >&2
-            exit 1
-          fi
+          # Release tag: vN (v31, v32, ...). The mod version is derived from it as N.0.0 (31.0.0): FML compares
+          # versions as numbers, while the tag is shown in the mod description ("Release vN").
 
           RELEASE_TAG=""
           PREV_TAG=""
@@ -107,7 +102,7 @@ jobs:
             CREATE_TAG="true"
           fi
 
-          MOD_VERSION_FOR_RELEASE="$MOD_VERSION"
+          MOD_VERSION_FOR_RELEASE="${RELEASE_TAG#v}.0.0"
           {
             echo "tag=${RELEASE_TAG}"
             echo "version=${MOD_VERSION_FOR_RELEASE}"
@@ -168,7 +163,7 @@ jobs:
 
           # The mod version must be numeric semver and identical in mcmod.info and Tags.VERSION (FML compares numerically).
           set +e
-          python3 .github/scripts/verify_mod_version.py "${JAR_PATH}" "${MOD_VERSION}"
+          python3 .github/scripts/verify_mod_version.py "${JAR_PATH}" "${MOD_VERSION}" "${RELEASE_TAG}"
           CHECK_STATUS=$?
           set -e
           if [[ "${CHECK_STATUS}" -eq 0 ]]; then
