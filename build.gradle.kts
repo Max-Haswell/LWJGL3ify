@@ -602,11 +602,14 @@ tasks.publishCurseforge {
 // The mod description shows the release tag (for example "Release v31"). The placeholder is replaced in the copied
 // mcmod.info after processResources; the tag is an input so that a new release rebuilds the resource.
 tasks.processResources {
-    inputs.property("releaseTag", releaseTagName)
+    // Copy the value into a local so the action does not capture the build script (configuration cache).
+    val tagForResource: String = releaseTagName
+    inputs.property("releaseTag", tagForResource)
     doLast {
         val mcmodInfo = destinationDir.resolve("mcmod.info")
         if (mcmodInfo.exists()) {
-            mcmodInfo.writeText(mcmodInfo.readText(StandardCharsets.UTF_8).replace("@releaseTag@", releaseTagName), StandardCharsets.UTF_8)
+            val text = mcmodInfo.readText(StandardCharsets.UTF_8)
+            mcmodInfo.writeText(text.replace("@releaseTag@", tagForResource), StandardCharsets.UTF_8)
         }
     }
 }
