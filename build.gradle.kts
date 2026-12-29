@@ -602,6 +602,6 @@ tasks.publishCurseforge {
 // The mod description shows the release tag (for example "Release v31"); the numeric mod version is set above.
 tasks.processResources {
     filesMatching("mcmod.info") {
-        filter(ReplaceTokens::class, "tokens" to mapOf("releaseTag" to releaseTagName))
+        filter(mapOf("tokens" to mapOf("releaseTag" to releaseTagName)), ReplaceTokens::class)
     }
 }
